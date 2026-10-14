@@ -13,12 +13,13 @@ def test_manifests_are_consistent() -> None:
     codex = json.loads((ROOT / ".codex-plugin/plugin.json").read_text())
     claude = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())
     antigravity = json.loads((ROOT / "plugin.json").read_text())
+    opencode = json.loads((ROOT / "package.json").read_text())
 
-    assert codex["name"] == "jj-kata"
+    assert codex["name"] == opencode["name"] == "jj-kata"
     assert codex["skills"] == "./skills/"
     assert codex["interface"]["displayName"] == "jj-kata"
     assert claude["displayName"] == antigravity["displayName"] == "jj-kata"
-    assert codex["version"] == claude["version"] == antigravity["version"]
+    assert codex["version"] == claude["version"] == antigravity["version"] == opencode["version"]
 
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())
     scripts = project["project"]["scripts"]

@@ -389,5 +389,11 @@ codex plugin marketplace add msmorgan/marketplace
 codex plugin add jj-kata@msmorgan
 ```
 
+OpenCode:
+
+```bash
+opencode plugin add github:msmorgan/jj-kata
+```
+
 Antigravity can install this repository as a custom plugin through its native
 `plugin.json` manifest.
