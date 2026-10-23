@@ -14,9 +14,10 @@ from typing import Any
 
 from .boundaries import boundaries_installed
 from .config import load_config, section
+from .divergence import DivergenceGuard, DivergenceStop
 from .errors import KataError
 from .items import ItemDriver, Transition, load_driver
-from .jj import Jj
+from .jj import Jj, Result
 
 EXPECTED_STOP = 69
 LOCK_TIMEOUT = 75
@@ -68,6 +69,7 @@ class Lifecycle:
         self.unbankable: set[str] = set()
         self.banked_commits: dict[str, str] = {}
         self.checked_banks: set[str] = set()
+        self.divergence = DivergenceGuard(self.jj, self.default_root)
 
     def _require_jj_version(self) -> None:
         output = self.jj.text("--version", cwd=self.default_root)
@@ -374,6 +376,7 @@ class Lifecycle:
         return path.resolve()
 
     def bank_workspaces(self) -> None:
+        self._divergence_guard()
         self.unbankable.clear()
         self.banked_commits.clear()
         self.checked_banks.clear()
@@ -381,10 +384,13 @@ class Lifecycle:
             try:
                 root = self.workspace_root(name)
                 snapshot = self.jj.run("util", "snapshot", cwd=root, check=False)
+                self._divergence_guard()
                 if snapshot.returncode:
                     self.unbankable.add(name)
                     continue
                 self.banked_commits[name] = self._commit_id(f"{name}@", cwd=root)
+            except DivergenceStop:
+                raise
             except KataError:
                 self.unbankable.add(name)
                 continue
@@ -405,6 +411,8 @@ class Lifecycle:
                 continue
             try:
                 root = self.workspace_root(name)
+            except DivergenceStop:
+                raise
             except KataError:
                 failed.append(name)
                 continue
@@ -457,36 +465,157 @@ class Lifecycle:
         ]
         self._require_unchanged_banks(*names)
 
-    def unstale_workspaces(self, *, strict: bool = True) -> None:
-        failed: list[str] = []
-        for name in self.workspace_names():
-            if name in self.unbankable:
-                continue
-            try:
-                root = self.workspace_root(name)
-            except KataError:
-                continue
-            result = self.jj.run("workspace", "update-stale", cwd=root, check=False)
-            if result.returncode:
-                failed.append(name)
-        divergent = self._changes("working_copies() & divergent()")
-        if strict and (failed or divergent):
-            details: list[str] = []
-            if failed:
-                details.append("stale workspace(s): " + ", ".join(sorted(failed)))
-            if divergent:
-                details.append(
-                    "divergent working-copy change(s): " + ", ".join(divergent)
+    def _divergence_guard(self) -> None:
+        for warning in self.divergence.check():
+            note(warning)
+
+    def _workspace_commits(self) -> dict[str, str]:
+        return dict(
+            line.split()
+            for line in self.jj.lines(
+                "workspace",
+                "list",
+                "-T",
+                'name ++ " " ++ target.commit_id() ++ "\\n"',
+                "--ignore-working-copy",
+                cwd=self.default_root,
+            )
+        )
+
+    def _rewrite(self, *args: str, cwd: Path, **options: Any) -> Result:
+        self._divergence_guard()
+        before = self._workspace_commits()
+        try:
+            result = self.jj.run(*args, cwd=cwd, **options)
+        except KataError:
+            self._divergence_guard()
+            raise
+        operation = self.divergence.operation()
+        after = self._workspace_commits()
+        self._divergence_guard()
+        for name in before.keys() & after.keys():
+            if before[name] != after[name] and name not in self.unbankable:
+                self._update_rewritten_workspace(
+                    name, before[name], after[name], operation["id"]
                 )
+        self._divergence_guard()
+        return result
+
+    def _update_rewritten_workspace(
+        self, name: str, bank: str, rebased: str, operation: str, *, attempts: int = 0
+    ) -> None:
+        root = self.workspace_root(name)
+        result = self.jj.run("workspace", "update-stale", cwd=root, check=False)
+        copies = self.divergence.copies()
+        change = self._change_id(f"{name}@")
+        versions = copies.get(change, [])
+        if versions:
+            # Only this exact pair is eligible. A different fork, any foreign
+            # divergence, or edits on the rebase side require the owner's judgment.
+            candidates = [v["commit_id"] for v in versions if v["commit_id"] != rebased]
+            eligible = (
+                attempts < 3
+                and len(versions) == 2
+                and len(candidates) == 1
+                and all(not v["immutable"] for v in versions)
+                and not any(
+                    key != change and any(not v["immutable"] for v in values)
+                    for key, values in copies.items()
+                )
+            )
+            if eligible:
+                snapshot = candidates[0]
+                try:
+                    old = self.divergence.evolution(rebased)
+                    new = self.divergence.evolution(snapshot)
+                except KataError as error:
+                    raise DivergenceStop(
+                        f"cannot verify the update-stale fork owned by {name}: {error}; "
+                        "repair in that workspace with jj-sensei's harmony skill"
+                    ) from error
+                snapshot_op = new["entry"]["operation"]
+                eligible = (
+                    [p["commit_id"] for p in old["predecessors"]] == [bank]
+                    and [p["commit_id"] for p in new["predecessors"]] == [bank]
+                    and old["entry"]["operation"]["id"] == operation
+                    and old["unchanged"]
+                    and snapshot_op["is_snapshot"]
+                    and snapshot_op.get("workspace_name") == name
+                    and "workspace update-stale"
+                    in snapshot_op["attributes"].get("args", "")
+                    and self._commit_id(f"{name}@") in {snapshot, rebased}
+                    and not self._changes(f"children({snapshot} | {rebased})")
+                )
+            if not eligible:
+                raise DivergenceStop(
+                    f"divergent working copy owned by {name}: {change[:8]}; "
+                    "fork does not match Kata's update-stale repair; "
+                    "repair in that workspace with jj-sensei's harmony skill"
+                )
+            # Keep the snapshot's edit, transplant it onto the new parents, then
+            # remove only the proven content-free rebase successor. Ordinary
+            # commit operations preserve the operation log and immutable guard.
+            self.jj.run(
+                "rebase",
+                "-r",
+                snapshot,
+                "-d",
+                f"parents({rebased})",
+                cwd=self.default_root,
+            )
+            transplanted = self._commit_id(f"change_id({change}) ~ {rebased}")
+            # Reconciliation may keep the workspace ref on the bank's rebase
+            # instead of on the dirty snapshot. Preserve that ref by copying the
+            # proven transplant into its successor before retiring the other copy.
+            pointer = self._commit_id(f"{name}@")
+            if pointer == rebased:
+                self.jj.run(
+                    "restore",
+                    "--from",
+                    transplanted,
+                    "--into",
+                    rebased,
+                    cwd=self.default_root,
+                )
+                repair_op = self.divergence.operation()["id"]
+                repaired = self._commit_id(f"{name}@")
+                self.jj.run("abandon", transplanted, cwd=self.default_root)
+                bank = rebased
+            else:
+                repair_op = self.divergence.operation()["id"]
+                repaired = transplanted
+                self.jj.run("abandon", rebased, cwd=self.default_root)
+                bank = snapshot
+            self._divergence_guard()
+            self._update_rewritten_workspace(
+                name, bank, repaired, repair_op, attempts=attempts + 1
+            )
+            if self._conflicts(f"{name}@", root):
+                self._conflict_stop(
+                    f"repaired edits in {name} conflict with the new parent", root
+                )
+            note(
+                f"repaired update-stale fork of {name}@ "
+                "(edits made during Kata's rewrite were kept)"
+            )
+        elif result.returncode:
             raise KataError(
-                "; ".join(details)
-                + "; repair with jj-sensei's harmony skill before continuing",
+                f"could not update rewritten workspace {name}: {result.stderr.strip()}; "
+                "repair in that workspace with jj-sensei's harmony skill",
                 EXPECTED_STOP,
             )
+        self._divergence_guard()
 
     def snapshot_one(self, root: Path) -> None:
-        self.jj.run("workspace", "update-stale", cwd=root, check=False)
-        self.jj.run("st", cwd=root)
+        self._divergence_guard()
+        result = self.jj.run("st", cwd=root, check=False)
+        self._divergence_guard()
+        if result.returncode:
+            raise KataError(
+                f"could not snapshot workspace at {root}: {result.stderr.strip()}; "
+                "repair there with jj-sensei's harmony skill",
+                EXPECTED_STOP,
+            )
 
     def _ignore_workspace_base(self, base: Path) -> None:
         try:
@@ -498,6 +627,7 @@ class Lifecycle:
             ignore.write_text("*\n", encoding="utf-8")
 
     def _cleanup_created(self, name: str, anchor_id: str, ws_dir: Path) -> None:
+        self._divergence_guard()
         if name in self.workspace_names():
             self.jj.run("workspace", "forget", name, cwd=self.default_root, check=False)
         if (
@@ -507,7 +637,7 @@ class Lifecycle:
         ):
             self.jj.run("bookmark", "forget", name, cwd=self.default_root, check=False)
         if anchor_id and self._live(anchor_id):
-            self.jj.run("abandon", anchor_id, cwd=self.default_root, check=False)
+            self._rewrite("abandon", anchor_id, cwd=self.default_root, check=False)
         if ws_dir.exists():
             shutil.rmtree(ws_dir)
 
@@ -563,7 +693,7 @@ class Lifecycle:
         anchor_id = ""
         try:
             if shared_claim:
-                self.jj.run(
+                self._rewrite(
                     "new",
                     "--no-edit",
                     "-A",
@@ -584,6 +714,8 @@ class Lifecycle:
             self.jj.run(
                 "workspace", "add", str(ws_dir), "-r", revision, cwd=self.default_root
             )
+        except DivergenceStop:
+            raise
         except KataError:
             self._cleanup_created(name, anchor_id, ws_dir)
             raise
@@ -596,6 +728,7 @@ class Lifecycle:
         return ws_dir
 
     def start(self, name: str) -> Path:
+        self._divergence_guard()
         return self._start(name)
 
     def _driver(self) -> ItemDriver:
@@ -739,6 +872,7 @@ class Lifecycle:
     def adopt(
         self, into: str, items: list[str], *, visibility: str | None = None
     ) -> None:
+        self._divergence_guard()
         if not items:
             raise KataError("claim needs at least one item", 2)
         self.validate_name(into)
@@ -764,7 +898,7 @@ class Lifecycle:
             )
             try:
                 if transition.paths:
-                    self.jj.run(
+                    self._rewrite(
                         "squash",
                         "--keep-emptied",
                         "--from",
@@ -780,7 +914,7 @@ class Lifecycle:
                         cwd=self.default_root,
                     )
                 else:
-                    self.jj.run(
+                    self._rewrite(
                         "describe",
                         self.bookmark_revset(into),
                         "-m",
@@ -789,18 +923,20 @@ class Lifecycle:
                         ),
                         cwd=self.default_root,
                     )
+            except DivergenceStop:
+                raise
             except KataError:
                 if transition.paths:
-                    self.jj.run(
+                    self._rewrite(
                         "restore",
                         "--",
                         *self._filesets(transition.paths),
                         cwd=self.default_root,
                         check=False,
                     )
-                self.unstale_workspaces(strict=False)
+                self._divergence_guard()
                 raise
-            self.unstale_workspaces()
+            self._divergence_guard()
             return
 
         existing_ownership = self.ownership(into, ws_dir)
@@ -813,7 +949,7 @@ class Lifecycle:
             if not transition.paths:
                 return
             if claim_change:
-                self.jj.run(
+                self._rewrite(
                     "squash",
                     "--keep-emptied",
                     "--from",
@@ -828,9 +964,11 @@ class Lifecycle:
                 )
             else:
                 self._commit_below(ws_dir, "@", description, transition.paths)
+        except DivergenceStop:
+            raise
         except KataError:
             if transition.paths:
-                self.jj.run(
+                self._rewrite(
                     "restore",
                     "--",
                     *self._filesets(transition.paths),
@@ -847,6 +985,7 @@ class Lifecycle:
         or_start: bool = False,
         workspace_name: str | None = None,
     ) -> Path | None:
+        self._divergence_guard()
         if into:
             if or_start or workspace_name:
                 raise KataError("--into does not combine with --or-start or --name", 2)
@@ -891,6 +1030,8 @@ class Lifecycle:
         )
         try:
             self.adopt(name, items, visibility=self.claim_visibility)
+        except DivergenceStop:
+            raise
         except KataError:
             self._cleanup_created(name, anchor_id, ws_dir)
             raise
@@ -898,6 +1039,7 @@ class Lifecycle:
         return ws_dir
 
     def archive(self) -> None:
+        self._divergence_guard()
         if self.on_default:
             raise KataError("'archive' runs from a feature workspace", 2)
         name = self.current_workspace_name()
@@ -955,7 +1097,7 @@ class Lifecycle:
             )
             created_bookmark = True
             if visibility == "shared":
-                self.jj.run("duplicate", "-r", base, cwd=ws_dir)
+                self._rewrite("duplicate", "-r", base, cwd=ws_dir)
                 created = set(self._changes("heads(all())")) - before
                 if len(created) != 1:
                     raise KataError(
@@ -964,7 +1106,7 @@ class Lifecycle:
                         EXPECTED_STOP,
                     )
                 duplicate_id = created.pop()
-                self.jj.run(
+                self._rewrite(
                     "rebase",
                     "-r",
                     f"{base}..{self.bookmark_revset(archive_name)}",
@@ -973,16 +1115,18 @@ class Lifecycle:
                     cwd=ws_dir,
                 )
             else:
-                self.jj.run("new", "-r", base, cwd=ws_dir)
+                self._rewrite("new", "-r", base, cwd=ws_dir)
+        except DivergenceStop:
+            raise
         except KataError:
             if created_bookmark and self.bookmark_exists(archive_name):
                 self.jj.run("bookmark", "forget", archive_name, cwd=ws_dir, check=False)
             if duplicate_id and self._live(duplicate_id):
-                self.jj.run("abandon", duplicate_id, cwd=ws_dir, check=False)
-            self.unstale_workspaces(strict=False)
+                self._rewrite("abandon", duplicate_id, cwd=ws_dir, check=False)
+            self._divergence_guard()
             raise
 
-        self.unstale_workspaces()
+        self._divergence_guard()
         if (
             not self._parents_match([f"{name}@"], base, ws_dir)
             or not self._is_empty(f"{name}@", cwd=ws_dir)
@@ -1029,16 +1173,13 @@ class Lifecycle:
         ws_dir = self.workspace_root(name)
         revset = f"default@..{name}@"
         if not self._changes(revset, cwd=ws_dir):
-            self.jj.run("workspace", "update-stale", cwd=ws_dir, check=False)
             return False
         roots = self._changes(f"roots({revset})", cwd=ws_dir)
         if self._parents_match(roots, "default@-", ws_dir):
-            self.jj.run("workspace", "update-stale", cwd=ws_dir, check=False)
             return False
         self._require_unchanged_descendant_banks(revset)
-        self.jj.run("rebase", "-r", revset, "-d", "default@-", cwd=ws_dir)
+        self._rewrite("rebase", "-r", revset, "-d", "default@-", cwd=ws_dir)
         conflicted = self._conflicts(revset, ws_dir)
-        self.jj.run("workspace", "update-stale", cwd=ws_dir, check=False)
         if conflicted:
             self._conflict_stop(f"{name} now conflicts with the default tip", ws_dir)
         return True
@@ -1058,10 +1199,9 @@ class Lifecycle:
         anchor_is_current = self._parents_match(["default@"], anchor, self.default_root)
         stack_is_current = self._parents_match([root], anchor, self.default_root)
         if anchor_is_current and stack_is_current:
-            self.jj.run("workspace", "update-stale", cwd=ws_dir, check=False)
             return False
         self._require_unchanged_descendant_banks(anchor, "default@")
-        self.jj.run(
+        self._rewrite(
             "rebase",
             "-r",
             anchor,
@@ -1070,8 +1210,7 @@ class Lifecycle:
             cwd=self.default_root,
         )
         stack = f"{root}:: & ::{name}@"
-        self.jj.run("rebase", "-r", stack, "-d", anchor, cwd=self.default_root)
-        self.jj.run("workspace", "update-stale", cwd=ws_dir, check=False)
+        self._rewrite("rebase", "-r", stack, "-d", anchor, cwd=self.default_root)
         if self._conflicts(stack, self.default_root):
             self._conflict_stop(f"{name} now conflicts with default", ws_dir)
         return True
@@ -1097,6 +1236,7 @@ class Lifecycle:
         return changed
 
     def refresh(self, name: str | None = None, *, all_workspaces: bool = False) -> None:
+        self._divergence_guard()
         if all_workspaces:
             self.require_default("refresh --all")
             if name:
@@ -1110,10 +1250,12 @@ class Lifecycle:
                     self._validate_item_edits(target)
                 for target in targets:
                     changed += self._refresh_workspace(target)
-            except KataError:
-                self.unstale_workspaces(strict=False)
+            except DivergenceStop:
                 raise
-            self.unstale_workspaces()
+            except KataError:
+                self._divergence_guard()
+                raise
+            self._divergence_guard()
             note(
                 f"refreshed {changed} workspace(s); "
                 f"{len(targets) - changed} already current"
@@ -1133,10 +1275,12 @@ class Lifecycle:
                     )
                 self._validate_item_edits(name)
                 changed = self._refresh_workspace(name)
-            except KataError:
-                self.unstale_workspaces(strict=False)
+            except DivergenceStop:
                 raise
-            self.unstale_workspaces()
+            except KataError:
+                self._divergence_guard()
+                raise
+            self._divergence_guard()
             self._report_refresh(name, changed)
             return
 
@@ -1151,10 +1295,12 @@ class Lifecycle:
                 )
             self._validate_item_edits(current)
             changed = self._refresh_workspace(current)
-        except KataError:
-            self.unstale_workspaces(strict=False)
+        except DivergenceStop:
             raise
-        self.unstale_workspaces()
+        except KataError:
+            self._divergence_guard()
+            raise
+        self._divergence_guard()
         self._report_refresh(current, changed)
 
     def _require_empty_tip(self, name: str, ws_dir: Path, *, command: str) -> None:
@@ -1216,7 +1362,7 @@ class Lifecycle:
         if not transition.paths:
             return
         try:
-            self.jj.run(
+            self._rewrite(
                 "commit",
                 "-m",
                 self.message("complete", target, items),
@@ -1224,8 +1370,10 @@ class Lifecycle:
                 *self._filesets(transition.paths),
                 cwd=ws_dir,
             )
+        except DivergenceStop:
+            raise
         except KataError:
-            self.jj.run(
+            self._rewrite(
                 "restore",
                 "--from",
                 f"{target}@",
@@ -1241,7 +1389,7 @@ class Lifecycle:
         selection = f"default@..{target}@-"
         if self._changes(selection):
             self._require_unchanged_descendant_banks(selection, "default@")
-            self.jj.run(
+            self._rewrite(
                 "rebase",
                 "-r",
                 selection,
@@ -1257,7 +1405,7 @@ class Lifecycle:
                     self.default_root,
                 )
         if self._live(wc_id):
-            self.jj.run("rebase", "-r", wc_id, "-d", "@-", cwd=self.default_root)
+            self._rewrite("rebase", "-r", wc_id, "-d", "@-", cwd=self.default_root)
 
     def _place_shared(self, target: str, ws_dir: Path) -> tuple[str, bool, str]:
         claim_id = self._change_id(self.bookmark_revset(target))
@@ -1277,7 +1425,7 @@ class Lifecycle:
         ).stdout.strip()
         if fork_parent and fork_parent != claim_id:
             self._require_unchanged_descendant_banks(fork_parent)
-            self.jj.run(
+            self._rewrite(
                 "rebase",
                 "-r",
                 self.bookmark_revset(target),
@@ -1285,14 +1433,13 @@ class Lifecycle:
                 f"fork_point(default@..{target}@)-",
                 cwd=self.default_root,
             )
-            self.jj.run("workspace", "update-stale", cwd=ws_dir, check=False)
             if self._conflicts(f"{self.bookmark_revset(target)}::", self.default_root):
                 self._conflict_stop(
                     f"re-joining {target}'s claim conflicts with default", ws_dir
                 )
         selection = f"{self.bookmark_revset(target)} | default@..{target}@-"
         self._require_unchanged_descendant_banks(selection, "default@")
-        self.jj.run(
+        self._rewrite(
             "rebase",
             "-r",
             selection,
@@ -1309,6 +1456,7 @@ class Lifecycle:
         return claim_id, claim_empty, wc_id
 
     def integrate(self, name: str | None = None) -> None:
+        self._divergence_guard()
         if name is None and self.on_default:
             raise KataError("integrate needs a workspace name on default", 2)
         target = name or self.current_workspace_name()
@@ -1347,15 +1495,17 @@ class Lifecycle:
                 claim_id, claim_empty, wc_id = self._place_shared(target, ws_dir)
                 self.jj.run("bookmark", "forget", target, cwd=self.default_root)
                 if claim_empty and self._live(claim_id):
-                    self.jj.run("abandon", claim_id, cwd=self.default_root)
+                    self._rewrite("abandon", claim_id, cwd=self.default_root)
                 if self._live(wc_id):
-                    self.jj.run(
+                    self._rewrite(
                         "rebase", "-r", wc_id, "-d", "@-", cwd=self.default_root
                     )
-        except KataError:
-            self.unstale_workspaces(strict=False)
+        except DivergenceStop:
             raise
-        self.unstale_workspaces()
+        except KataError:
+            self._divergence_guard()
+            raise
+        self._divergence_guard()
         if unread_claim:
             note(
                 f"{target} has a claim anchor Kata could not read, so no item "
@@ -1415,7 +1565,7 @@ class Lifecycle:
             change for change in [claim_id, *stack] if change and self._live(change)
         ]
         if live:
-            self.jj.run("abandon", *dict.fromkeys(live), cwd=self.default_root)
+            self._rewrite("abandon", *dict.fromkeys(live), cwd=self.default_root)
         if ws_dir.exists():
             try:
                 shutil.rmtree(ws_dir)
@@ -1425,7 +1575,7 @@ class Lifecycle:
                     f"{error}",
                     EXPECTED_STOP,
                 ) from error
-        self.unstale_workspaces()
+        self._divergence_guard()
 
     def _commit_below(
         self, root: Path, revision: str, description: str, paths: tuple[str, ...]
@@ -1436,10 +1586,10 @@ class Lifecycle:
         # instead so the change the author is editing survives untouched.
         # --keep-emptied covers the same invariant for an empty working copy,
         # which jj would otherwise abandon and replace with a new change ID.
-        self.jj.run("new", "--no-edit", "-B", revision, "-m", description, cwd=root)
+        self._rewrite("new", "--no-edit", "-B", revision, "-m", description, cwd=root)
         created = self._change_id(f"({revision})-", cwd=root)
         try:
-            self.jj.run(
+            self._rewrite(
                 "squash",
                 "--keep-emptied",
                 "--from",
@@ -1452,9 +1602,11 @@ class Lifecycle:
                 *self._filesets(paths),
                 cwd=root,
             )
+        except DivergenceStop:
+            raise
         except KataError:
             if self._live(created):
-                self.jj.run("abandon", created, cwd=root, check=False)
+                self._rewrite("abandon", created, cwd=root, check=False)
             raise
         return created
 
@@ -1468,8 +1620,8 @@ class Lifecycle:
         self.bank_workspaces()
         self.jj.run("bookmark", "forget", name, cwd=self.default_root)
         if self._live(claim_id):
-            self.jj.run("abandon", claim_id, cwd=self.default_root)
-        self.unstale_workspaces()
+            self._rewrite("abandon", claim_id, cwd=self.default_root)
+        self._divergence_guard()
 
     def _require_no_new_conflicts(self, name: str, before: set[str]) -> None:
         introduced = [
@@ -1552,6 +1704,7 @@ class Lifecycle:
         force: bool = False,
         return_items: bool = False,
     ) -> None:
+        self._divergence_guard()
         self.require_default("drop")
         if not name:
             raise KataError("drop needs a workspace name", 2)
@@ -1609,7 +1762,7 @@ class Lifecycle:
             )
             if self._default_paths_changed(expected_default, transition.paths):
                 if transition.paths:
-                    self.jj.run(
+                    self._rewrite(
                         "restore",
                         "--from",
                         pretransition_wc,
@@ -1632,10 +1785,12 @@ class Lifecycle:
             default_before = self._capture_paths(self.default_root, transition.paths)
             try:
                 committed = self._apply_paths(name, returned_items, captured)
+            except DivergenceStop:
+                raise
             except (KataError, OSError) as error:
                 self._restore_captured(self.default_root, default_before)
                 if transition.paths:
-                    self.jj.run(
+                    self._rewrite(
                         "restore",
                         "--from",
                         pretransition_wc,

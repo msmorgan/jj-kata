@@ -1185,6 +1185,21 @@ def test_complete_shared_lifecycle_refreshes_integrates_and_drops(
 
     workflow(repo, "refresh", "shared-ticket")
     workflow(repo, "integrate", "shared-ticket")
+    assert jj(
+        repo,
+        "log",
+        "--no-graph",
+        "-r",
+        "::default@-",
+        "-n",
+        "3",
+        "-T",
+        "description",
+    ).stdout.splitlines() == [
+        "kata: complete shared-ticket",
+        "feat: shared work",
+        "kata: claim shared-ticket",
+    ]
     workflow(repo, "drop", "shared-ticket")
 
     assert (repo / "feature.txt").is_file()
@@ -1879,32 +1894,14 @@ def test_integrate_refuses_a_conflicted_default_line_before_mutation(
     assert commit_ids(repo, "::default@ | ::clean@") == before
 
 
-def test_postflight_reports_divergent_working_copy(
+def test_rewrite_reports_update_stale_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = init_repo(tmp_path)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(TEST_CONFIG_HOME))
-    lifecycle = Lifecycle(cwd=repo)
-    original_changes = lifecycle._changes
-
-    def divergent(revset: str, cwd: Path | None = None) -> list[str]:
-        if revset == "working_copies() & divergent()":
-            return ["divergent-change"]
-        return original_changes(revset, cwd)
-
-    monkeypatch.setattr(lifecycle, "_changes", divergent)
-    with pytest.raises(KataError) as failure:
-        lifecycle.unstale_workspaces()
-
-    assert failure.value.code == 69
-    assert "harmony skill" in str(failure.value)
-
-
-def test_postflight_reports_update_stale_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repo = init_repo(tmp_path)
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(TEST_CONFIG_HOME))
+    workflow(repo, "start", "target")
+    (repo / "advance.txt").write_text("advance\n")
+    jj(repo, "commit", "-m", "advance")
     lifecycle = Lifecycle(cwd=repo)
     original_run = lifecycle.jj.run
 
@@ -1915,10 +1912,10 @@ def test_postflight_reports_update_stale_failure(
 
     monkeypatch.setattr(lifecycle.jj, "run", fail_update)
     with pytest.raises(KataError) as failure:
-        lifecycle.unstale_workspaces()
+        lifecycle.refresh("target")
 
     assert failure.value.code == 69
-    assert "stale workspace(s): default" in str(failure.value)
+    assert "could not update rewritten workspace target" in str(failure.value)
 
 
 def test_lock_timeout_has_stable_exit_contract(

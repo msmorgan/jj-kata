@@ -37,6 +37,12 @@ integration. If it reports an unowned WIP edit, remove that edit from the
 offending change in your feature workspace; a later revert does not repair the
 earlier change. Leave the owning workspace and claim untouched.
 
+**Use change IDs or freshly evaluated revsets across lifecycle commands.**
+A refresh or integration anywhere in the repository can hide saved commit IDs.
+For a baseline at your stack's base, evaluate
+`jj --no-pager new 'heads(::@ & ::default@)'` when needed, or use its change ID;
+never reuse a saved commit hash.
+
 ## Launcher
 
 Resolve the plugin-root launcher from this loaded `SKILL.md`. For

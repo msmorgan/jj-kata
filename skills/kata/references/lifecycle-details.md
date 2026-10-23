@@ -37,6 +37,23 @@ branch. If another edit arrives during that interval, Kata preserves the new
 snapshot and exits 69. Review the newly snapshotted work; retry the same Kata
 command only when that workspace is ready for the rewrite.
 
+Kata updates only workspaces whose working-copy references changed during its
+rewrite. If `update-stale` forks a dirty working copy, Kata repairs it only when
+the evolution records prove that one copy is its unchanged rebase and the other
+is a direct snapshot of the same banked commit. It preserves the edits on the
+new parents and reports the repair. An unrecognized fork exits 69 and names the
+owning workspace; use Harmony there. Pre-existing stale workspaces remain for
+their owners to repair.
+
+## Divergence
+
+Before and after history rewrites, Kata checks all visible divergent changes.
+Any mutable copy stops the command with exit 69; the diagnostic names the change
+and the operation, workspace, and command that introduced additional copies.
+Repair with jj-sensei's harmony skill before retrying. Copies that are all
+immutable produce a warning and retain jj's normal immutability protection.
+Kata does not roll back history after a divergence stop.
+
 ## Conflicts
 
 If refresh or integration reports conflicts, stop and use jj-sensei's harmony
