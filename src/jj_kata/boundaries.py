@@ -1,6 +1,16 @@
 from __future__ import annotations
 
 CURRENT_ALIASES = (
+    (
+        'revset-aliases."protected_working_copies()"='
+        '"coalesce(present(@)&present(default@),working_copies())~present(@)"'
+    ),
+    (
+        'revset-aliases."immutable_heads()"="builtin_immutable_heads()|'
+        'protected_working_copies()"'
+    ),
+)
+PREVIOUS_ALIASES = (
     'revset-aliases."other_workspaces()"="working_copies()~@"',
     'revset-aliases."not_default()"="@~default@"',
     (
@@ -19,6 +29,7 @@ LEGACY_ALIASES = (
         '((working_copies()~@)&all_if_any(default@~@))"'
     ),
 )
+ACCEPTED_ALIASES = (CURRENT_ALIASES, PREVIOUS_ALIASES, LEGACY_ALIASES)
 
 
 def boundaries_installed(repo_config: str) -> bool:
@@ -29,6 +40,6 @@ def boundaries_installed(repo_config: str) -> bool:
     about one Kata will reject, would be worse than saying nothing at all.
     """
     compact = "".join(repo_config.split())
-    return all(alias in compact for alias in CURRENT_ALIASES) or all(
-        alias in compact for alias in LEGACY_ALIASES
+    return any(
+        all(alias in compact for alias in aliases) for aliases in ACCEPTED_ALIASES
     )

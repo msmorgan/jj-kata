@@ -10,6 +10,16 @@ from jj_kata.orientation import orient, render
 
 TEST_CONFIG_HOME = Path(os.environ["XDG_CONFIG_HOME"])
 CURRENT_BOUNDARIES = [
+    (
+        'revset-aliases."protected_working_copies()"',
+        "coalesce(present(@) & present(default@), working_copies()) ~ present(@)",
+    ),
+    (
+        'revset-aliases."immutable_heads()"',
+        "builtin_immutable_heads() | protected_working_copies()",
+    ),
+]
+PREVIOUS_BOUNDARIES = [
     ('revset-aliases."other_workspaces()"', "working_copies() ~ @"),
     ('revset-aliases."not_default()"', "@ ~ default@"),
     (
@@ -181,13 +191,17 @@ def test_missing_boundaries_are_warned_about(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("aliases", "label"),
-    [(CURRENT_BOUNDARIES, "current"), (LEGACY_BOUNDARIES, "legacy")],
-    ids=["current", "legacy"],
+    [
+        (CURRENT_BOUNDARIES, "current"),
+        (PREVIOUS_BOUNDARIES, "previous"),
+        (LEGACY_BOUNDARIES, "legacy"),
+    ],
+    ids=["current", "previous", "legacy"],
 )
 def test_installed_boundaries_raise_no_warning(
     tmp_path: Path, aliases: list[tuple[str, str]], label: str
 ) -> None:
-    """Lifecycle accepts both alias generations, so orientation must not warn about
+    """Lifecycle accepts every alias generation, so orientation must not warn about
     a guard Kata is willing to run under."""
     repo = init_repo(tmp_path)
     install_boundaries(repo, aliases)
