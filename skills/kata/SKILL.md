@@ -91,9 +91,36 @@ items start together.
 
 ### 2. Work and close the feature
 
-Make and verify the requested change inside the feature workspace. Before
-integration, close the work with `jj --no-pager commit -m "..."`. The feature
-is closed only when its working-copy `@` is empty and undescribed.
+Do the requested work in the feature workspace and verify it under the
+repository's verification policy.
+
+Keep Kata's claim change (described `kata: claim ...` unless configured
+otherwise) exactly as Kata wrote it and separate from your own changes: Kata
+reads ownership from it. A claim leaves one in the workspace's stack or at its
+fork point; a bare `start`, or a driver that tracks claims outside the
+repository, leaves none.
+
+Shape your own changes by the repository's and the user's commit instructions
+(for example `AGENTS.md` or `CLAUDE.md`) on every point they address. Where
+they are silent:
+
+- Proactively commit each atomic unit as its own change once it is green: one
+  change for a single concept or lockstep migration, or a series along
+  independently testable seams (a lower layer before its callers, a
+  preparatory refactoring before the change that needs it, each independent
+  mechanism on its own).
+- When unsure where to cut, cut finer if the workspace has a claim change and
+  coarser if it has none: integration brackets the series between the claim
+  change and the `kata: complete ...` change Kata adds, so a fine series still
+  reads as one effort.
+- Squash each correction, review fixes included, into the unintegrated change
+  it corrects.
+
+This step is complete, and the feature closed, only when every unintegrated
+change of yours satisfies the rules that apply to it and the working-copy `@`
+is empty and undescribed, the one state integration accepts. Fold remaining
+open work into the stack under those rules with `jj --no-pager commit -m "..."`
+or a squash.
 
 ### 3. Refresh before review or integration
 
