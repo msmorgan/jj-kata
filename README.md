@@ -365,10 +365,41 @@ observed of spawned sessions on each host:
 - Claude Code: on 2026-12-01, under Claude Code 2.1.332, a subagent launched
   with the Agent tool started with no orientation in its context. The
   coordinator session that launched it had received its own at `SessionStart`.
-- Antigravity: on 2026-11-13, `PreInvocation` fired for a swarm coordinator but
-  not for the workers it spawned. Whether `SessionStart` reaches swarm workers
-  is not established.
+- Antigravity: on 2026-12-01, under `agy` 1.5.21, an ordinary subagent received
+  the orientation and swarm workers did not, because hooks from installed
+  plugins do not run in a swarm worker's conversation. The runs behind that
+  follow this list. They predate the move to `SessionStart`, so they show the
+  plugin's `PreInvocation` hook; its `SessionStart` hook has not been observed.
 - Codex and OpenCode: not verified.
+
+The Antigravity result comes from three headless `agy -p` runs in a scratch
+Kata repository: two swarms whose workers were left on `inherit`, and one
+conversation that invoked a single ordinary subagent. jj-kata 0.13.4 and
+jj-sensei were installed, each with a hook on `PreInvocation`. A probe in the
+repository's own `.agents/hooks.json` logged every `SessionStart` and
+`PreInvocation` it was run for, and each conversation's transcript was read for
+the messages hooks had injected.
+
+- Plugin hooks: the output of both plugins' hooks was in the transcript of the
+  main conversation, which is the swarm coordinator's, and of the ordinary
+  subagent, which is a conversation of its own. It was in no swarm worker's
+  transcript. The main conversation received the orientation again at the start
+  of each turn.
+- Workspace-level hooks ran in all three kinds of conversation: `SessionStart`
+  once in each, and `PreInvocation` as well.
+- A swarm worker received a deprecated `ephemeralMessage` that the probe
+  injected, so what a swarm worker lacks is the plugin hook, not that kind of
+  message.
+- A swarm worker on `inherit` reports the coordinator's directory as its `cwd`
+  and `workspacePaths`, so an orientation that did reach it would describe
+  `default`.
+
+Plugin-level `SessionStart` was not observed directly in any of these
+conversations. That takes a release carrying the registration, installed in
+Antigravity; the ticket `antigravity-plugin-session-start-check` covers it. By
+analogy with the plugin's `PreInvocation` hook, it is expected to reach the main
+conversation and an ordinary subagent once each, and not to reach a swarm
+worker.
 
 The `kata` skill therefore has a coordinator brief every worker on every host
 rather than rely on orientation reaching it.
