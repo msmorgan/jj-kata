@@ -27,6 +27,11 @@ Inside a feature workspace, change only that feature and keep its ancestry on
 the default line rather than another live feature. Bring deliberately closed
 work back through Kata's refresh and integration lifecycle.
 
+**A workspace has one writer at a time.** Sessions in one workspace share its
+working copy, so every jj command any of them runs snapshots the others'
+half-written files into the same change. Give each parallel writer its own
+workspace; research and verification may run read-only alongside the writer.
+
 **Treat WIP tickets owned by another workspace as read-only.** Ownership covers
 notes, dependencies, renames, deletions, and status moves. A bare `start` does
 not acquire inherited WIP tickets. Record follow-up work in an owned ticket or
