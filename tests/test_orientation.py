@@ -6,7 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from jj_kata.orientation import orient, render
+from jj_kata.orientation import (
+    COORDINATOR_GUIDANCE,
+    FEATURE_GUIDANCE,
+    orient,
+    render,
+)
 
 TEST_CONFIG_HOME = Path(os.environ["XDG_CONFIG_HOME"])
 CURRENT_BOUNDARIES = [
@@ -80,6 +85,11 @@ def install_boundaries(repo: Path, aliases: list[tuple[str, str]]) -> None:
         jj(repo, "config", "set", "--repo", key, value)
 
 
+def guidance(text: str) -> str:
+    """Return the closing block of a rendered orientation, its position guidance."""
+    return text.rstrip("\n").rsplit("\n\n", 1)[-1]
+
+
 def test_a_jj_repository_without_kata_config_is_not_a_kata_project(
     tmp_path: Path,
 ) -> None:
@@ -141,7 +151,19 @@ def test_feature_workspace_names_itself_and_its_siblings(tmp_path: Path) -> None
     assert "live: default, alpha, beta" in text
     assert "keep its ancestry on the default line" in text
     assert "`kata refresh`" not in text
-    assert "resolved launcher" in text
+
+
+def test_each_workspace_kind_receives_its_own_guidance(tmp_path: Path) -> None:
+    """A session in `default` may yet start or claim; a session inside a feature
+    workspace already has its workspace and must not be sent after another."""
+    repo = init_repo(tmp_path)
+    jj(repo, "workspace", "add", str(tmp_path / "alpha"))
+
+    coordinator = render(orient(repo))
+    feature = render(orient(tmp_path / "alpha"))
+
+    assert guidance(coordinator) == COORDINATOR_GUIDANCE
+    assert guidance(feature) == FEATURE_GUIDANCE.format(workspace="alpha")
 
 
 def test_a_workspace_outside_the_repository_tree_still_finds_its_default(

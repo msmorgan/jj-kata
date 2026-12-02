@@ -24,15 +24,17 @@ SKILL_POINTER = (
 )
 COORDINATOR_GUIDANCE = (
     "`default` is the coordinator line. Unless specifically instructed otherwise, "
-    "keep repository content unchanged here. Follow the loaded Kata skill to start "
-    "or claim a named workspace with its resolved launcher, then use the returned "
-    "path as the working directory and confirm the feature workspace before editing."
+    "keep repository content unchanged here. If you were assigned an existing "
+    "workspace, work only under its path and start or claim no other. Otherwise "
+    "follow the loaded Kata skill to start or claim a named workspace with its "
+    "resolved launcher, then use the returned path as the working directory and "
+    "confirm the feature workspace before editing."
 )
 FEATURE_GUIDANCE = (
     "You are inside the `{workspace}` feature workspace. Make changes only for "
-    "`{workspace}` and keep its ancestry on the default line. Close the work with "
-    "`jj --no-pager commit -m ...`, then follow the loaded Kata skill to refresh "
-    "and integrate it with the resolved launcher."
+    "`{workspace}` and keep its ancestry on the default line. Divide and close "
+    "your work as step 2 of the loaded Kata skill directs, then report back; "
+    "refresh, integrate, or drop `{workspace}` only when asked."
 )
 BOUNDARIES_WARNING = (
     "⚠ This repository has no jj-sensei workspace boundaries, so Kata refuses "
