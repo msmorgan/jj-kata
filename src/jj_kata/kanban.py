@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import heapq
+import json
 import re
 import shutil
 import subprocess
@@ -178,11 +179,17 @@ class FolderKanbanDriver:
     def _history_cards(
         self, root: Path, base_revision: str, revision: str
     ) -> tuple[dict[str, dict[str, str]], ...]:
+        # A commit that leaves the board alone shows its parent's cards, so
+        # only the two ends, merges, and commits that change the board can add
+        # to what the range shows. Reading just those keeps ownership as cheap
+        # for a deep stack as for a shallow one.
+        board = json.dumps(self.board_prefix, ensure_ascii=False)
         revisions = self.jj.lines(
             "log",
             "--no-graph",
             "-r",
-            f"({base_revision})::({revision})",
+            f"(({base_revision})::({revision})) & (({base_revision}) | "
+            f"({revision}) | merges() | files(root:{board}))",
             "-T",
             'commit_id ++ "\\n"',
             "--ignore-working-copy",
