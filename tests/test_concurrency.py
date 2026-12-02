@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -11,6 +14,8 @@ from jj_kata.lifecycle import Lifecycle
 
 ROOT = Path(__file__).resolve().parent.parent
 KATA = ROOT / "scripts" / "kata"
+WORKTREE_CREATE = ROOT / "hooks" / "worktree_create.py"
+WORKTREE_REMOVE = ROOT / "hooks" / "worktree_remove.py"
 TEST_CONFIG_HOME = Path(os.environ["XDG_CONFIG_HOME"])
 
 
@@ -29,11 +34,13 @@ def run(
     *args: str | Path,
     check: bool = True,
     env: dict[str, str] | None = None,
+    input_text: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     process = subprocess.run(
         [*map(str, args)],
         cwd=cwd,
         text=True,
+        input=input_text,
         capture_output=True,
         env=env or environment(TEST_CONFIG_HOME),
         check=False,
@@ -149,6 +156,7 @@ def parallel_kata(
     repo: Path,
     config_home: Path,
     commands: list[tuple[Path, tuple[str, ...]]],
+    **env_overrides: str,
 ) -> list[subprocess.CompletedProcess[str]]:
     if os.name != "posix":
         pytest.skip("POSIX lifecycle lock")
@@ -167,7 +175,7 @@ def parallel_kata(
                     text=True,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
-                    env=environment(config_home),
+                    env=environment(config_home, **env_overrides),
                 )
             )
         assert all(process.poll() is None for process in processes)
@@ -449,3 +457,177 @@ def test_parallel_refresh_integrate_and_drop_preserve_a_dirty_sibling(
     assert precious.read_text(encoding="utf-8") == "concurrent unsnapshotted edit\n"
     assert_no_stale_workspaces(repo)
     assert_no_divergence(repo)
+
+
+def provision_with(repo: Path, script: str, config: str = "") -> None:
+    hook = repo / "scripts/provision-workspace"
+    hook.parent.mkdir()
+    hook.write_text(f"#!/bin/sh\n{script}", encoding="utf-8")
+    hook.chmod(0o755)
+    (repo / "kata.toml").write_text(
+        f'provision_hook = "scripts/provision-workspace"\n{config}', encoding="utf-8"
+    )
+    jj(repo, "commit", "-m", "kata: configure provisioning")
+
+
+def rendezvous_hook(meeting: Path, parties: int) -> str:
+    # Each run checks in and then finishes only once every party has, so no run
+    # can end before the others have started. A run that Kata kept waiting for
+    # its turn would instead sit out its own ten seconds of patience and fail.
+    return (
+        f': > "{meeting}/$(basename "$1")"\n'
+        "tries=0\n"
+        f'until [ "$(ls "{meeting}" | wc -l)" -ge {parties} ]; do\n'
+        "    tries=$((tries + 1))\n"
+        '    [ "$tries" -le 100 ] || exit 1\n'
+        "    sleep 0.1\n"
+        "done\n"
+    )
+
+
+def gated_hook(gate: Path) -> str:
+    # Records each run, then keeps running until the test opens the gate.
+    return (
+        f'echo "$1" >> "{gate}/runs"\n'
+        "tries=0\n"
+        f'until [ -e "{gate}/open" ]; do\n'
+        "    tries=$((tries + 1))\n"
+        '    [ "$tries" -le 300 ] || exit 1\n'
+        "    sleep 0.1\n"
+        "done\n"
+    )
+
+
+def create_behind_gate(
+    entry: str, repo: Path, config_home: Path, gate: Path, name: str
+) -> subprocess.Popen[str]:
+    """Start creating a workspace and return once its provision hook is running."""
+    options = {
+        "cwd": repo,
+        "text": True,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "env": environment(config_home),
+    }
+    if entry == "worktree_create":
+        payload = gate / "payload.json"
+        payload.write_text(json.dumps({"cwd": str(repo), "name": name}))
+        with payload.open() as stdin:
+            process = subprocess.Popen([str(WORKTREE_CREATE)], stdin=stdin, **options)
+    else:
+        process = subprocess.Popen([str(KATA), entry, name], **options)
+    deadline = time.monotonic() + 10
+    while not (gate / "runs").exists():
+        if process.poll() is not None or time.monotonic() > deadline:
+            process.kill()
+            stdout, stderr = process.communicate()
+            raise AssertionError(
+                f"the provision hook never ran\nstdout:\n{stdout}\nstderr:\n{stderr}"
+            )
+        time.sleep(0.05)
+    return process
+
+
+def finish_behind_gate(
+    process: subprocess.Popen[str], gate: Path
+) -> subprocess.CompletedProcess[str]:
+    (gate / "open").touch()
+    try:
+        stdout, stderr = process.communicate(timeout=15)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
+    return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
+
+
+def test_parallel_claims_provision_at_the_same_time(tmp_path: Path) -> None:
+    repo, config_home = init_repo(tmp_path)
+    meeting = tmp_path / "meeting"
+    meeting.mkdir()
+    planned = repo / "docs/tickets/planned"
+    planned.mkdir(parents=True)
+    for slug in ("first", "second"):
+        (planned / f"{slug}.md").write_text(f"# {slug}\n", encoding="utf-8")
+    provision_with(repo, rendezvous_hook(meeting, 2), '[items]\ndriver = "kanban"\n')
+
+    # The lock timeout is half the hook's patience: a claim queued behind the
+    # other's provisioning times out long before that hook gives up.
+    results = parallel_kata(
+        repo,
+        config_home,
+        [(repo, ("claim", "first")), (repo, ("claim", "second"))],
+        JJ_KATA_LOCK_TIMEOUT="5",
+    )
+
+    assert [result.returncode for result in results] == [0, 0], "\n".join(
+        result.stderr for result in results
+    )
+    assert [Path(result.stdout.strip()) for result in results] == [
+        repo / ".workspaces/first",
+        repo / ".workspaces/second",
+    ]
+    for slug in ("first", "second"):
+        assert (repo / f".workspaces/{slug}/docs/tickets/wip/{slug}.md").is_file()
+    assert_no_stale_workspaces(repo)
+    assert_no_divergence(repo)
+
+
+@pytest.mark.parametrize("entry", ["start", "worktree_create"])
+def test_drop_refuses_a_workspace_whose_provision_hook_is_running(
+    tmp_path: Path, entry: str
+) -> None:
+    repo, config_home = init_repo(tmp_path)
+    gate = tmp_path / "gate"
+    gate.mkdir()
+    provision_with(repo, gated_hook(gate))
+    workspace = repo / ".workspaces/slow"
+    payload = json.dumps({"cwd": str(repo), "name": "slow"})
+
+    creating = create_behind_gate(entry, repo, config_home, gate, "slow")
+    try:
+        drops = [
+            kata(repo, config_home, "drop", "slow", *flags, check=False)
+            for flags in ((), ("--force",), ("--return-items",))
+        ]
+        bridged = run(repo, WORKTREE_REMOVE, input_text=payload)
+        kept = workspace.is_dir() and "slow" in workspace_names(repo)
+    finally:
+        created = finish_behind_gate(creating, gate)
+
+    for refused in drops:
+        assert refused.returncode == 2, refused.stderr
+        assert "slow is still being provisioned" in refused.stderr
+    assert "worktree removal kept slow" in bridged.stderr
+    assert kept
+    assert created.returncode == 0, created.stderr
+    assert Path(created.stdout.strip()) == workspace
+
+    kata(repo, config_home, "drop", "slow")
+    assert not workspace.exists()
+    assert workspace_names(repo) == {"default"}
+
+
+def test_a_workspace_is_never_provisioned_twice_at_once(tmp_path: Path) -> None:
+    repo, config_home = init_repo(tmp_path)
+    gate = tmp_path / "gate"
+    gate.mkdir()
+    provision_with(repo, gated_hook(gate))
+    workspace = repo / ".workspaces/slow"
+
+    creating = create_behind_gate("start", repo, config_home, gate, "slow")
+    try:
+        # Someone removes the workspace behind Kata's back and asks for it again
+        # while the first hook is still writing to that path.
+        jj(repo, "workspace", "forget", "slow")
+        shutil.rmtree(workspace)
+        again = kata(repo, config_home, "start", "slow", check=False)
+        runs = (gate / "runs").read_text(encoding="utf-8").splitlines()
+    finally:
+        finish_behind_gate(creating, gate)
+
+    assert again.returncode == 69, again.stderr
+    assert f"workspace remains at {workspace}" in again.stderr
+    assert not again.stdout
+    assert runs == [str(workspace)]
+    assert workspace.is_dir()

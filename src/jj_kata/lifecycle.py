@@ -10,7 +10,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from .boundaries import boundaries_installed
 from .config import load_config, section
@@ -70,6 +70,7 @@ class Lifecycle:
         self.banked_commits: dict[str, str] = {}
         self.checked_banks: set[str] = set()
         self.divergence = DivergenceGuard(self.jj, self.default_root)
+        self._lock_file: IO[str] | None = None
 
     def _require_jj_version(self) -> None:
         output = self.jj.text("--version", cwd=self.default_root)
@@ -108,6 +109,12 @@ class Lifecycle:
 
     @contextmanager
     def lock(self) -> Iterator[None]:
+        """Hold the repository lock that serializes Kata's graph rewrites.
+
+        A command that provisions a workspace gives the lock up before this
+        block ends, as soon as the workspace and any claim exist; see
+        ``_provision``.
+        """
         if os.name != "posix":
             raise KataError(
                 "workspace lifecycle commands currently require a POSIX host; "
@@ -131,10 +138,18 @@ class Lifecycle:
                             f"timed out waiting for {lock_path}", LOCK_TIMEOUT
                         ) from None
                     time.sleep(0.1)
+            self._lock_file = lock_file
             try:
                 yield
             finally:
-                fcntl.flock(lock_file, fcntl.LOCK_UN)
+                self._release_lock()
+
+    def _release_lock(self) -> None:
+        lock_file, self._lock_file = self._lock_file, None
+        if lock_file is not None:
+            import fcntl
+
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
 
     @property
     def on_default(self) -> bool:
@@ -657,9 +672,64 @@ class Lifecycle:
             raise KataError(f"provision hook is not executable: {provision}", 2)
         return provision
 
+    def _provision_lock_path(self, name: str) -> Path:
+        return self.default_root / ".jj" / "kata-provision" / f"{name}.lock"
+
+    @contextmanager
+    def _provisioning(self, ws_dir: Path) -> Iterator[None]:
+        # Held for as long as Kata waits on this workspace's hook, and only ever
+        # tried, never waited on: the repository lock is still held here, and a
+        # drop that finds it taken refuses instead of queueing. _create puts
+        # every workspace at workspace_base()/NAME, so the directory names it.
+        import fcntl
+
+        name = ws_dir.name
+        lock_path = self._provision_lock_path(name)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("a+") as lock_file:
+            try:
+                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise KataError(
+                    f"an earlier provision hook for {name} is still running; "
+                    f"workspace remains at {ws_dir}",
+                    EXPECTED_STOP,
+                ) from None
+            # Closing the file releases the lock.
+            yield
+
+    def _require_not_provisioning(self, name: str) -> None:
+        # Only drop asks, because only drop removes a workspace's directory. To
+        # every other command a workspace being provisioned is one more workspace
+        # with an editor at work in it, which banking already allows for.
+        try:
+            lock_file = self._provision_lock_path(name).open("rb")
+        except FileNotFoundError:
+            return
+        import fcntl
+
+        with lock_file:
+            try:
+                fcntl.flock(lock_file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise KataError(
+                    f"{name} is still being provisioned; retry the drop after its "
+                    "provision hook exits",
+                    2,
+                ) from None
+
     def _provision(self, provision: Path | None, ws_dir: Path) -> None:
         if provision is None:
             return
+        # The workspace and any claim exist, so Kata's graph rewrites are over
+        # and a hook that runs for minutes must not make other commands queue.
+        # The provisioning lock is taken before the repository lock is given up
+        # so that no drop can reach the directory in between.
+        with self._provisioning(ws_dir):
+            self._release_lock()
+            self._run_provision_hook(provision, ws_dir)
+
+    def _run_provision_hook(self, provision: Path, ws_dir: Path) -> None:
         note(f"provisioning workspace {ws_dir}")
         try:
             result = subprocess.run([str(provision), str(ws_dir)], check=False)
@@ -1624,6 +1694,7 @@ class Lifecycle:
                     f"{error}",
                     EXPECTED_STOP,
                 ) from error
+        self._provision_lock_path(name).unlink(missing_ok=True)
         self._divergence_guard()
 
     def _commit_below(
@@ -1759,6 +1830,7 @@ class Lifecycle:
             raise KataError("drop needs a workspace name", 2)
         self.validate_name(name)
         ws_dir = self.workspace_root(name)
+        self._require_not_provisioning(name)
         self.snapshot_one(ws_dir)
         visibility = self._workspace_visibility(name, ws_dir)
         pretransition_wc = self._commit_id(f"{name}@", cwd=ws_dir)
