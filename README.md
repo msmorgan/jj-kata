@@ -307,13 +307,16 @@ first turn:
 jj-kata: alpha (feature workspace) | items: kanban | live: default, alpha
 ```
 
-The line is followed by the invariant for that position — coordinate from
-`default`, or work only on the feature workspace you are in — and an instruction
-to load the `kata` skill. A repository without `kata.toml` or `jjkata.toml` in
-its default workspace is not a Kata repository, and the hook stays completely
-silent; so does a config file in a directory jj has never seen. Missing
-jj-sensei boundaries are called out here rather than discovered through the
-first refused lifecycle command.
+The line is followed by an instruction to load the `kata` skill and the
+invariant for that position. In `default`: coordinate here, and work only in a
+workspace you were assigned or one you start or claim. In a feature workspace:
+work and close only this feature, and refresh, integrate, or drop it only when
+asked.
+
+A repository without `kata.toml` or `jjkata.toml` in its default workspace is
+not a Kata repository, and the hook stays completely silent; so does a config
+file in a directory jj has never seen. Missing jj-sensei boundaries are called
+out here rather than discovered through the first refused lifecycle command.
 
 It also reports a workspace directory that is not ignored. Kata writes an ignore
 file when it first creates that directory but will not replace one already
@@ -337,6 +340,23 @@ the orientation at `SessionStart`. Antigravity reads the plugin-root
 [`hooks.json`](hooks.json) and receives it as an ephemeral message on its first
 `PreInvocation`; later invocations return an empty response rather than
 repeating the guidance every turn.
+
+Orientation describes the directory a session started in, and a session
+spawned by another session may never receive it. A worker spawned from `default`
+and assigned a workspace by path is oriented, if at all, as a coordinator, which
+is why the coordinator guidance yields to an assigned workspace. What has been
+observed of spawned sessions on each host:
+
+- Claude Code: on 2026-12-01, under Claude Code 2.1.332, a subagent launched
+  with the Agent tool started with no orientation in its context. The
+  coordinator session that launched it had received its own at `SessionStart`.
+- Antigravity: on 2026-11-13, `PreInvocation` fired for a swarm coordinator but
+  not for the workers it spawned. Whether `SessionStart` reaches swarm workers
+  is not established.
+- Codex and OpenCode: not verified.
+
+The `kata` skill therefore has a coordinator brief every worker on every host
+rather than rely on orientation reaching it.
 
 ### Worktree bridges
 
