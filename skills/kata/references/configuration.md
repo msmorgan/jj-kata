@@ -44,6 +44,16 @@ it with the created workspace path after creation, after any claim establishes
 visible ownership. A failed hook leaves the workspace and claim intact for
 inspection and repair; stderr markers bracket the hook's output.
 
+The hook runs outside the repository Kata lock, so hooks for different
+workspaces run concurrently. A hook must serialize its own writes to shared
+state, such as files it creates in the default workspace: hold a lock of its
+own around them, or build aside and rename into place.
+
+While a hook runs, other lifecycle commands treat its workspace as live: they
+snapshot it, and a refresh can rebase it. Only `drop` of that workspace is
+refused, because it alone would remove the hook's directory; see
+[drop refused during provisioning](lifecycle-details.md#drop-refused-during-provisioning).
+
 ## Hosts and requirements
 
 Lifecycle commands require Python 3.11+, jj 0.43.0+, and a POSIX host. The

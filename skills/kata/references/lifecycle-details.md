@@ -86,6 +86,13 @@ Archive completes when it exits 0 and reports the archive bookmark. It refuses
 an empty stack, non-claim-rooted shared topology, or an existing archive
 bookmark without changing that state.
 
+## Drop refused during provisioning
+
+`drop` exits 2 with `NAME is still being provisioned` while the `start`,
+`claim`, or worktree-create bridge that created NAME is waiting on the
+repository's provision hook. Nothing changed. Rerun the same drop after that
+command exits; the refusal ends whether its hook succeeded or failed.
+
 ## Drop unfinished work
 
 Plain drop protects unintegrated work by refusing it. From `default`, choose an

@@ -319,6 +319,31 @@ complete = "coordination: complete {items}"
 return = "coordination: return {items}"
 ```
 
+### Provisioning
+
+Provisioning is off unless `provision_hook` names an executable. `start`, a
+`claim` that creates a workspace, and the worktree-create bridge then run it
+with the new workspace path once the workspace and any claim exist. Kata
+writes start and completion markers to stderr around the hook's own output and
+prints the workspace path only when the hook succeeds.
+
+The hook runs outside the repository Kata lock. The lock serializes Kata's
+graph rewrites, and those are finished before provisioning starts, so a hook
+that copies build caches for minutes does not hold up other lifecycle
+commands. Hooks for different workspaces can therefore run concurrently, and
+Kata does not coordinate them: a hook must serialize its own writes to shared
+state, such as files it creates in the default workspace.
+
+While a hook runs, `drop` of its workspace refuses with exit `2` rather than
+remove the directory underneath it. `--force` and `--return-items` are refused
+the same way, and the worktree-remove bridge keeps the workspace. Retry once
+the `start` or `claim` waiting on the hook has exited. That command holds the
+protection: if it is killed, a hook it leaves behind is no longer protected.
+Every other lifecycle command proceeds while a hook runs. Only `drop` removes
+a workspace directory, and to the rest a workspace being provisioned is one
+more live workspace with edits arriving, which the snapshot checks described
+under [Lifecycle](#lifecycle) already handle.
+
 ### Session orientation
 
 Every host registers one hook, `hooks/session_start.py`, and it is the only hook
@@ -480,11 +505,9 @@ commands do not import the POSIX lock and remain portable to Windows.
 
 Unexpected jj failures use exit `1`. External item drivers must leave state
 unchanged on nonzero exit; Kata reports those failures as `2`. A failed
-provision executable runs after workspace creation, returns `69`, and leaves
-the workspace for inspection. Claims establish visible item ownership before
-provisioning starts, so a failed hook leaves both the workspace and its claim
-intact for repair. Kata writes provisioning start and completion markers to
-stderr around the hook's own output.
+provision hook returns `69` and leaves the workspace, and any claim made before
+the hook ran, intact for inspection and repair. `drop` of a workspace whose
+hook is still running returns `2`. See [Provisioning](#provisioning).
 
 ## Install
 
