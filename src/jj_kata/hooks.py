@@ -64,22 +64,31 @@ def _is_retired(coordinator: Lifecycle | None, name: str) -> bool:
         return False
 
 
+# Antigravity names its payload fields in camelCase; Claude Code, Codex, and the
+# OpenCode shim use snake_case, so they send none of these. Antigravity's hook
+# reference lists all three as common to every event's payload; `hookEventName`
+# is the newest, added in agy 1.5.4, so it cannot be the only one consulted.
+_ANTIGRAVITY_FIELDS = ("conversationId", "workspacePaths", "hookEventName")
+
+
 def session_start() -> int:
     antigravity = False
     try:
         payload = _session_payload()
-        antigravity = "invocationNum" in payload
-        # Antigravity runs PreInvocation before every model invocation, so only
-        # its first one may speak; Claude and Codex deliver one SessionStart and
-        # carry no such counter.
-        if antigravity and payload.get("invocationNum") != 0:
+        antigravity = any(field in payload for field in _ANTIGRAVITY_FIELDS)
+        # A SessionStart payload carries no counter, on any host, and is always
+        # answered. A repository can also wire this script to Antigravity's
+        # PreInvocation, which runs before every model invocation and numbers
+        # them from 0 within each turn; there only the first is answered.
+        if antigravity and payload.get("invocationNum", 0) != 0:
             return _quiet(True)
         orientation = orient(_session_cwd(payload))
         if orientation is None:
             return _quiet(antigravity)
         text = render(orientation)
         if antigravity:
-            print(json.dumps({"injectSteps": [{"ephemeralMessage": text}]}))
+            step = {"systemMessage": {"systemMessage": text}}
+            print(json.dumps({"injectSteps": [step]}))
         else:
             print(text, end="")
     # Orientation is a convenience, and a session that cannot start is not. Every

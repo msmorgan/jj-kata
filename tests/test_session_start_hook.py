@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -56,10 +57,85 @@ def run_hook(
     )
 
 
-def test_claude_session_start_emits_plain_orientation(tmp_path: Path) -> None:
+def claude_code_payload(cwd: Path) -> dict[str, object]:
+    return {
+        "session_id": "0f6a8f0e-52c1-4c5b-9d4e-2a7b1c3d4e5f",
+        "transcript_path": str(cwd / "transcript.jsonl"),
+        "cwd": str(cwd),
+        "permission_mode": "default",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "model": "example-model",
+    }
+
+
+def codex_payload(cwd: Path) -> dict[str, object]:
+    return {
+        "session_id": "0f6a8f0e-52c1-4c5b-9d4e-2a7b1c3d4e5f",
+        "transcript_path": str(cwd / "rollout.jsonl"),
+        "cwd": str(cwd),
+        "hook_event_name": "SessionStart",
+        "model": "example-model",
+        "permission_mode": "default",
+        "source": "startup",
+    }
+
+
+def opencode_payload(cwd: Path) -> dict[str, object]:
+    # OpenCode has no hook payload of its own: .opencode/plugins/jj-kata.js
+    # builds this one for the shared script.
+    return {"hook_event_name": "SessionStart", "cwd": str(cwd)}
+
+
+def antigravity_payload(
+    event: str, workspace: Path, *, named: bool = True, **fields: object
+) -> dict[str, object]:
+    """What agy sends with every hook event, in its camelCase, plus the fields
+    of one event. agy 1.5.4 added `hookEventName` and `cwd`; `named=False`
+    leaves both out, as an older CLI does."""
+    payload: dict[str, object] = {
+        "conversationId": "ec33ebf9-0cba-4100-8142-c61503f6c587",
+        "workspacePaths": [str(workspace)],
+        "transcriptPath": str(workspace / "transcript.jsonl"),
+        "artifactDirectoryPath": str(workspace / "artifacts"),
+        "modelName": "auto",
+        "lastUserInput": "Fix the failing unit test",
+        **fields,
+    }
+    if named:
+        payload |= {"hookEventName": event, "cwd": str(workspace)}
+    return payload
+
+
+either_agy_generation = pytest.mark.parametrize(
+    "named", [True, False], ids=["with-hookEventName", "before-hookEventName"]
+)
+
+
+def system_message(result: subprocess.CompletedProcess[str]) -> str:
+    """The text of the one step an Antigravity response injects. The step nests
+    an object under `systemMessage`; the plain-string `ephemeralMessage` it
+    replaced is deprecated."""
+    assert result.returncode == 0
+    response = json.loads(result.stdout)
+    assert set(response) == {"injectSteps"}
+    (step,) = response["injectSteps"]
+    assert set(step) == {"systemMessage"}
+    assert set(step["systemMessage"]) == {"systemMessage"}
+    return step["systemMessage"]["systemMessage"]
+
+
+@pytest.mark.parametrize(
+    "payload_for",
+    [claude_code_payload, codex_payload, opencode_payload],
+    ids=["claude-code", "codex", "opencode"],
+)
+def test_a_snake_case_host_receives_plain_orientation(
+    tmp_path: Path, payload_for: Callable[[Path], dict[str, object]]
+) -> None:
     repo = kata_repo(tmp_path)
 
-    result = run_hook({"hook_event_name": "SessionStart", "cwd": str(repo)})
+    result = run_hook(payload_for(repo))
 
     assert result.returncode == 0
     assert result.stdout.startswith("jj-kata: default (coordinator)")
@@ -78,33 +154,71 @@ def test_claude_session_start_in_a_feature_workspace_names_it(tmp_path: Path) ->
     assert result.stdout.startswith("jj-kata: alpha (feature workspace)")
 
 
-def test_antigravity_first_invocation_injects_ephemeral_orientation(
-    tmp_path: Path,
+@either_agy_generation
+def test_antigravity_session_start_injects_orientation_as_a_system_message(
+    tmp_path: Path, named: bool
 ) -> None:
     repo = kata_repo(tmp_path)
 
-    result = run_hook({"invocationNum": 0, "workspacePaths": [str(repo)]})
+    result = run_hook(antigravity_payload("SessionStart", repo, named=named))
 
-    assert result.returncode == 0
-    message = json.loads(result.stdout)["injectSteps"][0]["ephemeralMessage"]
-    assert message.startswith("jj-kata: default (coordinator)")
+    assert system_message(result).startswith("jj-kata: default (coordinator)")
 
 
-def test_antigravity_later_invocation_does_not_repeat_orientation(
-    tmp_path: Path,
+@either_agy_generation
+def test_antigravity_pre_invocation_speaks_on_the_first_invocation_of_a_turn(
+    tmp_path: Path, named: bool
+) -> None:
+    """The plugin no longer registers PreInvocation, but a repository's own
+    hooks.json still can."""
+    repo = kata_repo(tmp_path)
+
+    result = run_hook(
+        antigravity_payload(
+            "PreInvocation", repo, named=named, invocationNum=0, initialNumSteps=1
+        )
+    )
+
+    assert system_message(result).startswith("jj-kata: default (coordinator)")
+
+
+@either_agy_generation
+def test_antigravity_pre_invocation_stays_quiet_on_later_invocations(
+    tmp_path: Path, named: bool
 ) -> None:
     repo = kata_repo(tmp_path)
 
-    result = run_hook({"invocationNum": 1, "workspacePaths": [str(repo)]})
+    result = run_hook(
+        antigravity_payload(
+            "PreInvocation", repo, named=named, invocationNum=1, initialNumSteps=3
+        )
+    )
 
     assert result.returncode == 0
     assert json.loads(result.stdout) == {}
 
 
+@either_agy_generation
 def test_antigravity_outside_a_kata_repository_returns_an_empty_response(
+    tmp_path: Path, named: bool
+) -> None:
+    result = run_hook(antigravity_payload("SessionStart", tmp_path, named=named))
+
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == {}
+
+
+def test_antigravity_gets_an_empty_response_when_jj_is_missing(
     tmp_path: Path,
 ) -> None:
-    result = run_hook({"invocationNum": 0, "workspacePaths": [str(tmp_path)]})
+    """Antigravity parses a hook's stdout as JSON, so its silence is `{}`."""
+    repo = kata_repo(tmp_path)
+
+    result = run_hook(
+        antigravity_payload("SessionStart", repo),
+        command=[sys.executable, str(HOOK)],
+        PATH="/nonexistent",
+    )
 
     assert result.returncode == 0
     assert json.loads(result.stdout) == {}
