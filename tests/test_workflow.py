@@ -409,6 +409,87 @@ def test_shared_visibility_publishes_claim_through_an_anchor(tmp_path: Path) -> 
     ).stdout.strip()
 
 
+def test_claim_that_creates_a_shared_workspace_reports_the_deprecation(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    (repo / "jjkata.toml").write_text(
+        '[items]\ndriver = "kanban"\nvisibility = "shared"\n'
+    )
+    add_ticket(repo, "ticket-a")
+
+    result = workflow(repo, "claim", "ticket-a")
+
+    workspace = repo / ".workspaces/ticket-a"
+    assert result.stdout.splitlines() == [str(workspace)]
+    assert (workspace / "docs/tickets/wip/ticket-a.md").is_file()
+    assert "deprecated" in result.stderr
+    assert "kata kanban wip" in result.stderr
+
+
+def test_feature_local_claim_reports_no_deprecation(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path)
+    (repo / "jjkata.toml").write_text(
+        '[items]\ndriver = "kanban"\nvisibility = "feature"\n'
+    )
+    add_ticket(repo, "ticket-a")
+
+    result = workflow(repo, "claim", "ticket-a")
+
+    assert (repo / ".workspaces/ticket-a/docs/tickets/wip/ticket-a.md").is_file()
+    assert "deprecated" not in result.stderr
+
+
+@pytest.mark.parametrize("entry", ["into", "inside"])
+def test_claim_into_an_existing_shared_workspace_reports_no_deprecation(
+    tmp_path: Path, entry: str
+) -> None:
+    repo = init_repo(tmp_path)
+    (repo / "jjkata.toml").write_text(
+        '[items]\ndriver = "kanban"\nvisibility = "shared"\n'
+    )
+    add_ticket(repo, "ticket-a")
+    add_ticket(repo, "ticket-b")
+    workflow(repo, "claim", "ticket-a")
+    workspace = repo / ".workspaces/ticket-a"
+
+    if entry == "into":
+        result = workflow(repo, "claim", "ticket-b", "--into", "ticket-a")
+    else:
+        result = workflow(workspace, "claim", "ticket-b")
+
+    assert (repo / "docs/tickets/wip/ticket-b.md").is_file()
+    assert "deprecated" not in result.stderr
+
+
+def test_shared_deprecation_names_kanban_only_to_a_kanban_repository(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    driver = repo / "scripts/items.py"
+    driver.parent.mkdir()
+    driver.write_text(
+        """#!/usr/bin/env python3
+import json
+import sys
+
+payload = json.load(sys.stdin)
+print(json.dumps({"items": payload["requested"] or ["external"], "paths": []}))
+"""
+    )
+    driver.chmod(0o755)
+    (repo / "jjkata.toml").write_text(
+        '[items]\ndriver = "scripts/items.py"\nvisibility = "shared"\n'
+    )
+    jj(repo, "commit", "-m", "kata: configure external shared items")
+
+    result = workflow(repo, "claim", "external")
+
+    assert "deprecated" in result.stderr
+    assert "kata kanban wip" not in result.stderr
+    assert workflow(repo, "kanban", "wip", check=False).returncode == 2
+
+
 def test_archive_shared_claim_isolates_work_and_keeps_the_active_claim(
     tmp_path: Path,
 ) -> None:

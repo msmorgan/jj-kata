@@ -1154,8 +1154,26 @@ class Lifecycle:
         except KataError:
             self._cleanup_created(name, anchor_id, ws_dir)
             raise
+        if self.claim_visibility == "shared":
+            self._note_shared_deprecation()
         self._provision(provision, ws_dir)
         return ws_dir
+
+    def _note_shared_deprecation(self) -> None:
+        # Said only by a claim that has just created a shared workspace: that is
+        # where the setting takes effect, and the remedy is the setting. A claim
+        # into an existing workspace follows that workspace's own visibility,
+        # whatever the configuration says now.
+        replacement = 'set [items] visibility = "feature" for feature-local visibility'
+        # `kanban wip` derives ownership through the bundled driver and refuses
+        # under any other, so only a Kanban repository is pointed at it.
+        if section(self.config, "items").get("driver") == "kanban":
+            replacement += " and list live claims with kata kanban wip"
+        note(
+            "shared claim visibility is deprecated: refreshing or integrating a "
+            "shared workspace rewrites every other workspace above its anchor; "
+            + replacement
+        )
 
     def archive(self) -> None:
         self._divergence_guard()
