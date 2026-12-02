@@ -18,10 +18,10 @@ or audit it, then retry with the guard active.
 
 ## Invariants
 
-**`default` is for coordination only.** Before changing repository content for
-any deliverable from `default`, start or claim a named workspace and continue
-from the path Kata returns. This applies when only one agent is active too: the
-feature workspace is the unit of coordination and recovery.
+**`default` is for coordination only.** Make every deliverable change inside a
+named workspace: the one you were assigned, otherwise one you start or claim
+from `default`. This applies when only one agent is active too: the feature
+workspace is the unit of coordination and recovery.
 
 Inside a feature workspace, change only that feature and keep its ancestry on
 the default line rather than another live feature. Bring deliberately closed
@@ -57,10 +57,23 @@ before proceeding.
 
 ## Lifecycle
 
+The lifecycle belongs to the **coordinator**: the session, or the user, that
+starts or claims a workspace. A coordinator either works in the workspace
+itself, running every step below, or assigns it to a **worker**: a session
+started inside the existing workspace or given its path. A worker's scope is
+that one workspace and step 2; steps 3-5 stay with the coordinator unless the
+worker is asked to run them.
+
 ### 1. Start or claim from `default`
 
-Choose `start` for ad-hoc work or when no `[items].driver` is configured. Choose
-`claim` for repository-defined work:
+As a worker, skip `start` and `claim`: the assigned workspace is your only
+one, wherever your session started. Run every command from the assigned path
+and give every file operation a path under it. Where the host resets the
+working directory between calls, name the path in every call: one omitted path
+silently edits the workspace your session started in.
+
+As a coordinator, choose `start` for ad-hoc work or when no `[items].driver` is
+configured. Choose `claim` for repository-defined work:
 
 ```bash
 /PLUGIN/scripts/kata start NAME
@@ -73,6 +86,13 @@ On success, a newly created workspace path is printed to stdout. Use that exact
 path as the working directory for every subsequent tool call. This step is
 complete only when commands are running from the named feature workspace, not
 from `default`.
+
+To assign the workspace to a worker instead, stay in `default` and brief the
+worker with three things: the workspace path, the instruction to load `kata`,
+and that `refresh`, `integrate`, and `drop` stay with you. Brief every worker
+on every host, because session orientation may not reach a session you spawn.
+Once loaded, this skill gives the worker every other Kata rule, so the brief
+repeats none of them.
 
 To attach more items to an existing workspace, run one of these and remain in
 the owning feature workspace afterward:
@@ -121,6 +141,9 @@ change of yours satisfies the rules that apply to it and the working-copy `@`
 is empty and undescribed, the one state integration accepts. Fold remaining
 open work into the stack under those rules with `jj --no-pager commit -m "..."`
 or a squash.
+
+As a worker, your part ends here: report to the coordinator what you closed and
+which checks passed.
 
 ### 3. Refresh before review or integration
 
