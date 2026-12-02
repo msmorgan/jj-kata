@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from test_workflow import init_repo, jj, workflow
+from test_workflow import add_ticket, init_repo, jj, workflow
 
 from jj_kata.divergence import DivergenceStop
 from jj_kata.errors import KataError
@@ -161,6 +161,37 @@ def test_refresh_updates_only_rewritten_workspaces(
     updates.clear()
     lifecycle.refresh("target")
     assert not updates
+
+
+def test_integrate_leaves_other_feature_local_workspaces_unrewritten(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    (repo / "jjkata.toml").write_text(
+        '[items]\ndriver = "kanban"\nvisibility = "feature"\n'
+    )
+    for slug in ("target", "bystander"):
+        add_ticket(repo, slug)
+    for slug in ("target", "bystander"):
+        workflow(repo, "claim", slug)
+        workspace = repo / ".workspaces" / slug
+        (workspace / f"{slug}.txt").write_text(f"{slug}\n")
+        jj(workspace, "commit", "-m", f"feat: {slug}")
+    bystander = repo / ".workspaces/bystander"
+    (bystander / "open.txt").write_text("edit in flight\n")
+    # Snapshot the open edit now, so that banking it is not what moves the ID.
+    jj(bystander, "st")
+    before = revision(repo, "bystander@")
+    (repo / "advance.txt").write_text("advance\n")
+    jj(repo, "commit", "-m", "advance")
+
+    workflow(repo, "refresh", "target")
+    assert revision(repo, "bystander@") == before
+    workflow(repo, "integrate", "target")
+
+    assert (repo / "docs/tickets/done/target.md").is_file()
+    assert revision(repo, "bystander@") == before
+    assert (bystander / "open.txt").read_text() == "edit in flight\n"
 
 
 def test_concurrent_resurrection_stops_after_rewrite(
