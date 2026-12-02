@@ -165,6 +165,22 @@ def test_antigravity_session_start_injects_orientation_as_a_system_message(
     assert system_message(result).startswith("jj-kata: default (coordinator)")
 
 
+def test_antigravity_working_directory_outranks_the_mounted_workspace(
+    tmp_path: Path,
+) -> None:
+    """Antigravity's hook reference calls `cwd` the agent's working directory,
+    where its commands run, so where it differs from the workspace list it is
+    the one that says where the session works."""
+    repo = kata_repo(tmp_path)
+    jj(repo, "workspace", "add", str(tmp_path / "alpha"))
+    payload = antigravity_payload("SessionStart", repo)
+    payload["cwd"] = str(tmp_path / "alpha")
+
+    result = run_hook(payload)
+
+    assert system_message(result).startswith("jj-kata: alpha (feature workspace)")
+
+
 @either_agy_generation
 def test_antigravity_pre_invocation_speaks_on_the_first_invocation_of_a_turn(
     tmp_path: Path, named: bool

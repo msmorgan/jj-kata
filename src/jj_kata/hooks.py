@@ -109,11 +109,15 @@ def _session_payload() -> dict[str, object]:
 
 
 def _session_cwd(payload: dict[str, object]) -> Path:
+    # `cwd` is where the session's commands run, on every host that sends it.
+    # Antigravity sent only its workspace list before agy 1.5.4.
+    location = payload.get("cwd")
+    if location:
+        return Path(str(location))
     mounted = payload.get("workspacePaths")
     if isinstance(mounted, list) and mounted:
         return Path(str(mounted[0]))
-    location = payload.get("cwd")
-    return Path(str(location)) if location else Path.cwd()
+    return Path.cwd()
 
 
 def _quiet(antigravity: bool) -> int:
