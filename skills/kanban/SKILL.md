@@ -22,7 +22,9 @@ this loaded skill; for `/PLUGIN/skills/kanban/SKILL.md`, run
 
 Commands are read-only:
 
-- `board` lists items grouped by column.
+- `board` lists items grouped by column, as the current workspace's files
+  place them. It is a plain listing: an item claimed feature-locally in another
+  workspace still shows in its origin column. Use `wip` for live claims.
 - `ready` lists claimable items whose dependencies are done.
 - `blocked` lists claimable items with missing or unfinished dependencies.
 - `wip` lists claimed work across all live workspaces and identifies its owning
@@ -36,6 +38,10 @@ Commands are read-only:
 - `needs ITEM` prints direct dependency IDs.
 - `check` reports duplicates, dangling needs, and dependency cycles; it exits 1
   when problems exist.
+
+An item is claimable only while no live workspace owns it. `ready` and
+`blocked` derive ownership as `claim` does and omit an item `claim` would
+refuse.
 
 The bundled defaults are `docs/tickets`, `wip`, `done`, and `*.md`. Only WIP
 and done have special roles; every other immediate folder is claimable.

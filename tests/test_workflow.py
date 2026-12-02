@@ -202,6 +202,62 @@ def test_kanban_wip_lists_claims_across_mixed_visibility_workspaces(
     ]
 
 
+def test_kanban_ready_and_blocked_omit_items_a_live_workspace_owns(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    enable_kanban(repo)
+    planned = repo / "docs/tickets/planned"
+    planned.mkdir(parents=True)
+    for slug, needs in (
+        ("free", ""),
+        ("claimed", ""),
+        ("waiting", "missing"),
+        ("claimed-waiting", "missing"),
+    ):
+        (planned / f"{slug}.md").write_text(f"---\nneeds: [{needs}]\n---\n# {slug}\n")
+    jj(repo, "commit", "-m", "tickets: add board")
+    workflow(repo, "claim", "claimed", "claimed-waiting", "--name", "owner")
+    workflow(repo, "start", "bystander")
+
+    for cwd in (repo, repo / ".workspaces/owner", repo / ".workspaces/bystander"):
+        ready = workflow(cwd, "kanban", "ready")
+        blocked = workflow(cwd, "kanban", "blocked")
+        assert ready.stdout.splitlines() == ["free (planned)"]
+        assert blocked.stdout.splitlines() == ["waiting (planned) <- missing"]
+
+
+def test_kanban_board_and_an_explicit_root_list_the_current_tree(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    add_ticket(repo, "claimed")
+    add_ticket(repo, "free")
+    workflow(repo, "claim", "claimed", "--name", "owner")
+
+    board = workflow(repo, "kanban", "--slugs-only", "board")
+    rooted = workflow(repo, "kanban", "--root", "docs/tickets", "--slugs-only", "ready")
+
+    assert board.stdout.splitlines() == ["planned:", "claimed", "free"]
+    assert rooted.stdout.splitlines() == ["claimed", "free"]
+
+
+def test_kanban_ready_needs_no_lifecycle_without_an_item_driver(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "board-only"
+    repo.mkdir()
+    jj(repo, "git", "init", "--colocate")
+    (repo / "kata.toml").write_text('[kanban]\nroot = "tasks"\n')
+    card = repo / "tasks/todo/solo.md"
+    card.parent.mkdir(parents=True)
+    card.write_text("# solo\n")
+
+    result = workflow(repo, "kanban", "ready")
+
+    assert result.stdout.splitlines() == ["solo (todo)"]
+
+
 def test_ad_hoc_start_integrate_and_drop(tmp_path: Path) -> None:
     repo = init_repo(tmp_path)
     workspace = repo / ".workspaces" / "feature-a"

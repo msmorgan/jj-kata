@@ -72,7 +72,8 @@ state unchanged; Kata presents it as exit 2.
   `base_revision`, `revision`, and any repository-authoritative external item
   source; do not mutate or depend on private Kata process state. Before a
   claim, Kata asks this once for every live workspace and refuses an item
-  another workspace owns. Those calls name the workspace asked about in
+  another workspace owns; the bundled `kanban ready` and `blocked` ask the same
+  way and omit such an item. Those calls name the workspace asked about in
   `workspace` and run in the default workspace's directory, so answer only from
   the context revsets and the external source.
 - `complete`: move requested owned markers into the completed state and report

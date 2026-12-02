@@ -270,6 +270,19 @@ either state at `default@`. Each normal output line names the workspace that
 owns the view, for example `ticket-a (wip) [ticket-a]`. The command reads
 snapshotted jj revisions without snapshotting any working copy.
 
+`ready` and `blocked` list only what can still be claimed. In a repository
+with an item driver they ask what `claim` asks, the driver's `owned`
+transition for every live workspace, and omit an item any of them owns. A
+feature-local claim therefore leaves both lists even though the tree being
+read still shows its item in the origin column. Like `wip`, they then need the
+jj version and jj-sensei boundaries the lifecycle needs. Without an item
+driver, outside a jj repository, or with `--root PATH`, they read the board as
+plain files and omit nothing.
+
+`board` stays a plain listing of the current tree: it groups items by the
+folder they sit in and never consults other workspaces. Use `wip` to see live
+claims and their owners.
+
 Dependency extraction is pluggable. By default, the bundled Markdown reader
 understands optional `needs: [item, ...]` frontmatter and otherwise ignores the
 ticket body. A repository can instead configure

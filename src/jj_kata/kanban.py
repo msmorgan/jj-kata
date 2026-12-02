@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .config import find_config, section
+from .config import find_config, load_config, section
 from .errors import KataError
 from .items import external_command, resolve_command
 from .jj import Jj
@@ -653,6 +653,35 @@ def workspace_cards(args: argparse.Namespace, *, start: Path) -> tuple[Workspace
     )
 
 
+def live_claims(start: Path) -> frozenset[str]:
+    """Return the items live workspaces own, as ``claim`` would derive them.
+
+    A board is only filtered where claims can exist: inside a jj repository
+    whose default workspace configures an item driver. Any other board is plain
+    files, and listing it must need neither jj nor the lifecycle's
+    preconditions.
+    """
+    if not any((directory / ".jj").exists() for directory in (start, *start.parents)):
+        return frozenset()
+    default = Jj().run(
+        "workspace",
+        "root",
+        "--ignore-working-copy",
+        "--name",
+        "default",
+        cwd=start,
+        check=False,
+    )
+    if default.returncode:
+        return frozenset()
+    config = load_config(Path(default.stdout.strip()))
+    if section(config, "items").get("driver") is None:
+        return frozenset()
+    from .lifecycle import Lifecycle
+
+    return frozenset(Lifecycle(start).live_owners())
+
+
 def run(args: argparse.Namespace, *, cwd: Path | None = None) -> int:
     command = getattr(args, "kanban_command", args.command)
     start = (cwd or Path.cwd()).resolve()
@@ -711,11 +740,14 @@ def run(args: argparse.Namespace, *, cwd: Path | None = None) -> int:
         return 0
 
     if command in {"ready", "blocked"}:
+        # The current tree cannot show a feature-local claim held in another
+        # workspace. --root names a board to read as plain files instead.
+        claimed = frozenset() if args.root else live_claims(start)
         ordered = sorted(
             cards.values(), key=lambda item: (columns.index(item.column), item.slug)
         )
         for card in ordered:
-            if card.column not in claimable:
+            if card.column not in claimable or card.slug in claimed:
                 continue
             unmet = blocked_needs(card, cards, done)
             if (command == "ready") != (not unmet):
