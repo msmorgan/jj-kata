@@ -108,7 +108,8 @@ Additional items can be folded into a feature with `claim ITEM... --into NAME`
 from `default` or `claim ITEM...` from inside the feature.
 `--or-start` is the host-hook entry path: it claims a uniquely available item,
 but starts an ordinary ad-hoc workspace when the item or optional board is
-absent. Ambiguous items and broken drivers still fail loudly.
+absent, or when another live workspace already owns the item. Ambiguous items
+and broken drivers still fail loudly.
 
 When an implementation should be backed out but kept for reference, close the
 current work so the workspace has an empty, undescribed `@`, then run
@@ -161,6 +162,14 @@ anchor only when it is the feature/default common fork, the configured driver
 derives owned items from that context, and the anchor description matches the
 configured claim template. A foreign bookmark is left alone; ambiguous
 anchor-shaped state is refused.
+
+Under either visibility an item has one owner at a time. Before `claim`
+creates a workspace or changes a file, it asks the driver's `owned` transition
+what each live workspace holds, and refuses with exit 2, naming the owner, when
+another live workspace already owns a requested item. That is what stops a
+second feature-local claim, which the default tree alone cannot reveal. A bare
+`start` workspace and an integrated workspace awaiting `drop` own nothing and
+block nothing.
 
 Shared WIP tickets belong to the workspace that claimed them. Other agents
 may read them, but must keep edits, notes, and status changes within their own

@@ -837,6 +837,44 @@ class Lifecycle:
     def owned_items(self, name: str, ws_dir: Path | None = None) -> tuple[str, ...]:
         return self.ownership(name, ws_dir).items
 
+    def live_owners(self, *, excluding: str | None = None) -> dict[str, str]:
+        """Map each item a live feature workspace owns to that workspace.
+
+        A feature-local claim exists only on its own line, so the default tree
+        cannot say who holds an item; each workspace's committed state can.
+        The driver is asked from the default workspace, so a stale or deleted
+        workspace directory cannot hide a claim.
+        """
+        owners: dict[str, str] = {}
+        if self.item_driver is None:
+            return owners
+        for name in self.workspace_names():
+            # jj accepts workspace names Kata cannot address. Such a workspace
+            # was made outside Kata and cannot integrate through it, so it
+            # holds no claim Kata could complete.
+            if name in {"default", excluding} or not NAME_RE.fullmatch(name):
+                continue
+            for item in self.ownership(name, self.default_root).items:
+                owners.setdefault(item, name)
+        return owners
+
+    def _claimed_elsewhere(
+        self, items: tuple[str, ...], claimant: str
+    ) -> dict[str, str]:
+        owners = self.live_owners(excluding=claimant)
+        return {item: owners[item] for item in items if item in owners}
+
+    def _require_unclaimed(self, items: tuple[str, ...], claimant: str) -> None:
+        claimed = self._claimed_elsewhere(items, claimant)
+        if claimed:
+            raise KataError(
+                "; ".join(
+                    f"item {item!r} is already claimed by workspace {owner!r}"
+                    for item, owner in claimed.items()
+                ),
+                2,
+            )
+
     def _validate_item_edits(
         self, name: str, items: tuple[str, ...] | None = None
     ) -> None:
@@ -881,6 +919,11 @@ class Lifecycle:
             raise KataError("an item may only be named once", 2)
         requested = tuple(items)
 
+        if visibility is None:
+            # A workspace that already existed is checked here, before its tree
+            # or history changes. `claim` checks the one it creates before
+            # creating it, and passes that workspace's visibility.
+            self._require_unclaimed(requested, into)
         selected_visibility = visibility or self._workspace_visibility(into, ws_dir)
         if selected_visibility == "shared":
             if self._shared_anchor_context(into) is None:
@@ -1007,6 +1050,10 @@ class Lifecycle:
                 "claim needs --name when starting a workspace for multiple items", 2
             )
         name = workspace_name or items[0]
+        requested = tuple(items)
+        # The new workspace forks from default@-, where a feature-local claim
+        # held elsewhere is invisible, so the driver would move the item again.
+        # A live workspace already called `name` is left to _create's refusal.
         if or_start:
             if self.item_driver is None:
                 return self.start(name)
@@ -1014,11 +1061,13 @@ class Lifecycle:
                 "probe",
                 root=self.default_root,
                 workspace=name,
-                requested=tuple(items),
+                requested=requested,
                 visibility=self.claim_visibility,
             )
-            if probe.items != tuple(items):
+            if probe.items != requested or self._claimed_elsewhere(requested, name):
                 return self.start(name)
+        else:
+            self._require_unclaimed(requested, name)
 
         ws_dir, provision = self._create(
             name, shared_claim=self.claim_visibility == "shared"

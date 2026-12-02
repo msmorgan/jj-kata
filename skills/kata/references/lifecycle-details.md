@@ -17,6 +17,13 @@ exit status and output; do not pipe lifecycle commands.
 
 Unexpected jj failures exit 1.
 
+## Claim refused for an owned item
+
+`claim` exits 2 and names the owning workspace when another live workspace
+already owns a requested item. Kata created and changed nothing. Claim other
+work, or ask the coordinator to arrange a handoff; the named workspace and its
+claim belong to their owner.
+
 ## Refresh every live feature
 
 From `default`, refresh all eligible feature workspaces in one preflighted

@@ -893,6 +893,140 @@ def test_claim_into_existing_workspace_completes_every_ticket(tmp_path: Path) ->
     assert description == "kata: claim ticket-a, ticket-b\n"
 
 
+@pytest.mark.parametrize("visibility", ["feature", "shared"])
+def test_claim_refuses_an_item_another_live_workspace_owns(
+    tmp_path: Path, visibility: str
+) -> None:
+    repo = init_repo(tmp_path)
+    (repo / "jjkata.toml").write_text(
+        f'[items]\ndriver = "kanban"\nvisibility = "{visibility}"\n'
+    )
+    add_ticket(repo, "contended")
+    workflow(repo, "claim", "contended", "--name", "alpha")
+    before = commit_ids(repo, "all()")
+
+    result = workflow(repo, "claim", "contended", "--name", "beta", check=False)
+
+    assert result.returncode == 2
+    assert "alpha" in result.stderr
+    assert not (repo / ".workspaces/beta").exists()
+    assert commit_ids(repo, "all()") == before
+    assert workflow(repo, "kanban", "wip").stdout.splitlines() == [
+        "contended (wip) [alpha]"
+    ]
+
+
+@pytest.mark.parametrize("entry", ["into", "inside"])
+def test_claim_into_a_workspace_refuses_an_item_owned_elsewhere(
+    tmp_path: Path, entry: str
+) -> None:
+    repo = init_repo(tmp_path)
+    add_ticket(repo, "contended")
+    add_ticket(repo, "other")
+    workflow(repo, "claim", "contended", "--name", "alpha")
+    workflow(repo, "claim", "other", "--name", "beta")
+    beta = repo / ".workspaces/beta"
+    before = commit_ids(repo, "all()")
+
+    if entry == "into":
+        result = workflow(repo, "claim", "contended", "--into", "beta", check=False)
+    else:
+        result = workflow(beta, "claim", "contended", check=False)
+
+    assert result.returncode == 2
+    assert "alpha" in result.stderr
+    assert (beta / "docs/tickets/planned/contended.md").is_file()
+    assert not (beta / "docs/tickets/wip/contended.md").exists()
+    assert commit_ids(repo, "all()") == before
+
+
+def test_integrated_and_bare_workspaces_do_not_block_a_claim(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path)
+    add_ticket(repo, "reopened")
+    workflow(repo, "claim", "reopened", "--name", "finished")
+    workflow(repo, "integrate", "finished")
+    planned = repo / "docs/tickets/planned"
+    planned.mkdir(exist_ok=True)
+    (repo / "docs/tickets/done/reopened.md").rename(planned / "reopened.md")
+    jj(repo, "commit", "-m", "tickets: reopen")
+    workflow(repo, "start", "bare")
+
+    workflow(repo, "claim", "reopened", "--name", "second")
+
+    assert (repo / ".workspaces/second/docs/tickets/wip/reopened.md").is_file()
+
+
+def test_claim_passes_over_a_workspace_kata_cannot_name(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path)
+    add_ticket(repo, "ticket-a")
+    foreign = tmp_path / "foreign"
+    jj(repo, "workspace", "add", "--name", "odd+name", str(foreign), "-r", "default@-")
+
+    workflow(repo, "claim", "ticket-a")
+
+    assert (repo / ".workspaces/ticket-a/docs/tickets/wip/ticket-a.md").is_file()
+
+
+def test_external_driver_claims_exclude_other_live_workspaces(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path)
+    scripts = repo / "scripts"
+    scripts.mkdir()
+    driver = scripts / "items.py"
+    driver.write_text(
+        """#!/usr/bin/env python3
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+
+action = sys.argv[1]
+payload = json.load(sys.stdin)
+requested = payload["requested"]
+
+def active(revision):
+    listed = subprocess.run(
+        ["jj", "--no-pager", "file", "list", "-r", revision, "--ignore-working-copy"],
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    return {
+        pathlib.PurePosixPath(path).stem
+        for path in listed.stdout.splitlines()
+        if path.startswith("active/")
+    }
+
+paths = []
+if action == "claim":
+    items = requested
+    for item in items:
+        pathlib.Path("active").mkdir(exist_ok=True)
+        shutil.move(f"queue/{item}.item", f"active/{item}.item")
+        paths.extend([f"queue/{item}.item", f"active/{item}.item"])
+elif action == "owned":
+    context = payload["context"]
+    items = sorted(active(context["revision"]) - active(context["base_revision"]))
+else:
+    raise SystemExit(f"unsupported action: {action}")
+print(json.dumps({"items": items, "paths": paths}))
+"""
+    )
+    driver.chmod(0o755)
+    (repo / "jjkata.toml").write_text('[items]\ndriver = "scripts/items.py"\n')
+    queue = repo / "queue"
+    queue.mkdir()
+    (queue / "job.item").write_text("opaque\n")
+    jj(repo, "commit", "-m", "items: configure repository driver")
+    workflow(repo, "claim", "job", "--name", "first")
+
+    result = workflow(repo, "claim", "job", "--name", "second", check=False)
+
+    assert result.returncode == 2
+    assert "first" in result.stderr
+    assert not (repo / ".workspaces/second").exists()
+
+
 def test_kata_commit_descriptions_are_configurable(tmp_path: Path) -> None:
     repo = init_repo(tmp_path)
     (repo / "jjkata.toml").write_text(
@@ -1542,6 +1676,23 @@ def test_or_start_falls_back_for_absent_board_and_missing_item(tmp_path: Path) -
     add_ticket(missing, "some-other-item")
     workflow(missing, "claim", "background", "--or-start")
     assert (missing / ".workspaces/background").is_dir()
+
+
+def test_or_start_starts_ad_hoc_when_a_live_workspace_owns_the_item(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    add_ticket(repo, "contended")
+    workflow(repo, "claim", "contended", "--name", "alpha")
+
+    result = workflow(repo, "claim", "contended", "--or-start")
+
+    workspace = repo / ".workspaces/contended"
+    assert Path(result.stdout.strip()) == workspace
+    assert (workspace / "docs/tickets/planned/contended.md").is_file()
+    assert workflow(repo, "kanban", "wip").stdout.splitlines() == [
+        "contended (wip) [alpha]"
+    ]
 
 
 def test_or_start_refuses_ambiguous_item_and_broken_driver(tmp_path: Path) -> None:

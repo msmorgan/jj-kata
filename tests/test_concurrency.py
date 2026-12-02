@@ -215,6 +215,36 @@ def test_parallel_claims_have_one_clean_winner(tmp_path: Path) -> None:
     assert_no_divergence(repo)
 
 
+def test_parallel_claims_under_different_names_leave_one_owner(
+    tmp_path: Path,
+) -> None:
+    repo, config_home = init_repo(tmp_path)
+    add_ticket(repo, "contended")
+
+    results = parallel_kata(
+        repo,
+        config_home,
+        [
+            (repo, ("claim", "contended", "--name", "alpha")),
+            (repo, ("claim", "contended", "--name", "beta")),
+        ],
+    )
+
+    assert sorted(result.returncode for result in results) == [0, 2]
+    names = ("alpha", "beta") if results[0].returncode == 0 else ("beta", "alpha")
+    winner, loser = names
+    refusal = next(result for result in results if result.returncode == 2)
+    assert winner in refusal.stderr
+    assert "Traceback" not in refusal.stderr
+    assert workspace_names(repo) == {"default", winner}
+    assert not bookmarks(repo)
+    assert not (repo / ".workspaces" / loser).exists()
+    assert (repo / "docs/tickets/planned/contended.md").is_file()
+    assert (repo / ".workspaces" / winner / "docs/tickets/wip/contended.md").is_file()
+    assert_no_stale_workspaces(repo)
+    assert_no_divergence(repo)
+
+
 def test_cli_lock_waits_and_timeout_leaves_no_partial_state(tmp_path: Path) -> None:
     if os.name != "posix":
         pytest.skip("POSIX lifecycle lock")

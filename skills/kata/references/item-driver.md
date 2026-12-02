@@ -70,7 +70,11 @@ state unchanged; Kata presents it as exit 2.
   and changed paths.
 - `owned`: derive the feature's owned IDs and governed paths from
   `base_revision`, `revision`, and any repository-authoritative external item
-  source; do not mutate or depend on private Kata process state.
+  source; do not mutate or depend on private Kata process state. Before a
+  claim, Kata asks this once for every live workspace and refuses an item
+  another workspace owns. Those calls name the workspace asked about in
+  `workspace` and run in the default workspace's directory, so answer only from
+  the context revsets and the external source.
 - `complete`: move requested owned markers into the completed state and report
   changed paths.
 - `return`: restore requested markers to the state derived from
