@@ -377,8 +377,24 @@ Codex hooks currently have no WorktreeCreate or WorktreeRemove event, so there
 is no equivalent safe repository-local registration; use the Kata skill or
 commands directly rather than attaching these bridges to another event. See
 the [official Codex hooks reference](https://learn.chatgpt.com/docs/hooks.md).
-Antigravity likewise has no verified repository-local replacement event in
-Kata 0.11; its plugin can use the skills and commands, but not these bridges.
+Antigravity has no such event either: the hook reference shipped in `agy` 1.5.21
+lists `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`,
+`PostInvocation`, and `Stop`. Its plugin can use the skills and commands, but
+not these bridges.
+
+That matters for Antigravity's swarm mode, which can make workspaces of its
+own. As of `agy` 1.5.21, the built-in swarm coordinator skill has a coordinator
+add authors with `workspace:"share"`, which gives each its own working copy of
+the repository, or `"branch"`, a fully isolated clone, and says that `kill`
+deletes the workspace. With no hook event to bridge, such a workspace is made
+outside Kata: it has no claim, no provision hook runs for it, and `kill` deletes
+it without `kata drop`.
+
+In a Kata repository, a swarm coordinator instead creates each author's
+workspace with `kata start` or `kata claim` and assigns it to the worker by
+path, leaving the worker on `inherit`, swarm's default, in which workers share
+the coordinator's working copy. The worker then starts in `default` and reaches
+its workspace only through that path, as step 1 of the `kata` skill describes.
 
 ## Requirements and exit contract
 
