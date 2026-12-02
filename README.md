@@ -61,14 +61,23 @@ repository or `PATH`:
 ```bash
 /PLUGIN/scripts/kata start feature-name
 cd .workspaces/feature-name
-# Work, then close the change with jj commit -m ...
+# Work, then close the feature: jj commit -m ... or a squash, over as many
+# changes as the work divides into, until @ is empty and undescribed
 /PLUGIN/scripts/kata refresh
 /PLUGIN/scripts/kata integrate
 cd ../..
 /PLUGIN/scripts/kata drop feature-name
 ```
 
-That core lifecycle has no ticket or Kanban requirement. To start through a
+That is the whole lifecycle as one coordinator runs it. A coordinator can
+instead assign the workspace to a worker: a session started inside the existing
+workspace or given its path. A worker's scope is the commented step: it works
+and closes the feature in that workspace and reports back, while `refresh`,
+`integrate`, and `drop` stay with the coordinator unless the worker is asked to
+run them. The [`kata` skill](skills/kata/SKILL.md) defines both roles and what
+a coordinator's brief to a worker carries.
+
+The core lifecycle has no ticket or Kanban requirement. To start through a
 configured item driver instead:
 
 ```bash
