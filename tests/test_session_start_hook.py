@@ -335,7 +335,7 @@ def test_a_manifest_command_survives_a_plugin_root_containing_spaces(
 
 def test_antigravity_manifest_targets_the_shared_hook_script() -> None:
     manifest = json.loads((ROOT / "hooks.json").read_text())
-    entries = manifest["jj-kata-orientation"]["PreInvocation"]
+    entries = manifest["jj-kata-orientation"]["SessionStart"]
 
     assert [entry["type"] for entry in entries] == ["command"]
     # Antigravity runs hook commands from the plugin root, so the path is relative.
@@ -344,21 +344,48 @@ def test_antigravity_manifest_targets_the_shared_hook_script() -> None:
     assert (ROOT / relative).resolve() == HOOK.resolve()
 
 
+def test_antigravity_manifest_command_answers_session_start(tmp_path: Path) -> None:
+    """Antigravity runs a handler through `sh -c` in the directory that holds
+    hooks.json. It has set PLUGIN_ROOT only since agy 1.5.3, so the command
+    cannot depend on it."""
+    repo = kata_repo(tmp_path)
+    manifest = json.loads((ROOT / "hooks.json").read_text())
+    (handler,) = manifest["jj-kata-orientation"]["SessionStart"]
+    without_roots = {
+        name: value
+        for name, value in environment().items()
+        if name not in PLUGIN_ROOT_VARIABLES
+    }
+
+    result = subprocess.run(
+        ["sh", "-c", handler["command"]],
+        input=json.dumps(antigravity_payload("SessionStart", repo)),
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        env=without_roots,
+        check=False,
+    )
+
+    assert system_message(result).startswith("jj-kata: default (coordinator)")
+
+
 def test_hook_manifests_register_only_session_orientation() -> None:
     """The worktree bridges replace native worktree creation, so they stay
-    repository opt-in rather than joining a plugin manifest."""
+    repository opt-in rather than joining a plugin manifest. Antigravity's
+    PreInvocation would repeat the orientation every turn, so it stays out too."""
     host = json.loads((ROOT / "hooks" / "hooks.json").read_text())
     antigravity = json.loads((ROOT / "hooks.json").read_text())
 
     assert set(host["hooks"]) == {"SessionStart"}
     assert set(antigravity) == {"jj-kata-orientation"}
-    assert set(antigravity["jj-kata-orientation"]) == {"PreInvocation"}
+    assert set(antigravity["jj-kata-orientation"]) == {"SessionStart"}
     registered = [
         *hook_manifest_commands(),
         *[
             entry["command"]
             for entries in antigravity.values()
-            for entry in entries["PreInvocation"]
+            for entry in entries["SessionStart"]
         ],
     ]
     assert not [command for command in registered if "worktree" in command]
