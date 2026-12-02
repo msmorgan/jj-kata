@@ -1535,6 +1535,50 @@ def test_shared_refresh_from_feature_preserves_anchor_until_integration(
     ).stdout.strip()
 
 
+def test_shared_workspace_finishes_its_lifecycle_after_the_setting_moves_to_feature(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    (repo / "jjkata.toml").write_text(
+        '[items]\ndriver = "kanban"\nvisibility = "shared"\n'
+    )
+    add_ticket(repo, "shared-ticket")
+    add_ticket(repo, "local-ticket")
+    workflow(repo, "claim", "shared-ticket")
+    workspace = repo / ".workspaces/shared-ticket"
+    (repo / "jjkata.toml").write_text(
+        '[items]\ndriver = "kanban"\nvisibility = "feature"\n'
+    )
+    jj(repo, "commit", "-m", "kata: use feature visibility for new claims")
+    workflow(repo, "claim", "local-ticket")
+
+    (workspace / "attempt.txt").write_text("first attempt\n")
+    jj(workspace, "commit", "-m", "feat: first attempt")
+    workflow(workspace, "archive")
+    (workspace / "feature.txt").write_text("feature\n")
+    jj(workspace, "commit", "-m", "feat: shared work")
+    workflow(repo, "refresh", "shared-ticket")
+    workflow(repo, "integrate", "shared-ticket")
+    workflow(repo, "drop", "shared-ticket")
+
+    assert (repo / "feature.txt").is_file()
+    assert not (repo / "attempt.txt").exists()
+    assert (repo / "docs/tickets/done/shared-ticket.md").is_file()
+    assert not workspace.exists()
+    assert jj(
+        repo,
+        "log",
+        "--no-graph",
+        "-r",
+        "bookmarks()",
+        "-T",
+        'bookmarks ++ "\\n"',
+    ).stdout.splitlines() == ["archive-shared-ticket"]
+    assert workflow(repo, "kanban", "wip").stdout.splitlines() == [
+        "local-ticket (wip) [local-ticket]"
+    ]
+
+
 def test_return_items_refuses_newer_default_ticket_edits(tmp_path: Path) -> None:
     repo = init_repo(tmp_path)
     add_ticket(repo, "collision")
