@@ -21,9 +21,12 @@ return = "items: return {items}"
 # A docs/tickets directory never enables Kanban implicitly.
 [items]
 driver = "kanban" # or "scripts/items", or ["python3", "scripts/items.py"]
-# Keep claims on their feature line (default), or publish them through a
-# bookmarked anchor on the default line. Bare `start` never creates an anchor.
-visibility = "feature" # or "shared"
+# Claims stay on their feature line (default); with the Kanban driver,
+# `kata kanban wip` lists the live ones across workspaces. "shared" is
+# deprecated: it records each claim in a bookmarked anchor on the default line,
+# and refreshing or integrating one shared workspace then rewrites every other
+# workspace above its anchor.
+visibility = "feature"
 
 [kanban]
 root = "docs/tickets"

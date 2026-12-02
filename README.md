@@ -134,28 +134,46 @@ an integrated empty workspace have no unambiguous visible distinction.
 
 ## Visibility
 
-The default claim mode is ordinary feature-local work:
+Feature-local visibility is the default and the mode for new work:
 
 ```toml
 [items]
 visibility = "feature"
 ```
 
-The claim transition lives only on that feature's line. Other workspaces
-started later from `default` do not see its WIP marker until integration.
-Features have no Kata bookmark.
+The claim transition lives only on that feature's line, and features have no
+Kata bookmark. Other workspaces started later from `default` do not find its
+WIP marker in their own tree until integration. To see active claims from any
+workspace, run `kata kanban wip`: with the bundled Kanban driver it lists each
+live claim and the workspace that owns it.
 
-Repositories that want newly started work to see active claims can opt into:
+Shared visibility is deprecated:
 
 ```toml
 [items]
 visibility = "shared"
 ```
 
-Shared visibility preserves the stronger original topology: Kata creates a
-bookmarked claim anchor linearly inside the default tree, and folds the claim
-transition into it. The bookmark and anchor are publication mechanics, not a
+Under it, Kata records each new claim in a bookmarked anchor placed linearly
+inside the default tree, so work started later carries the claim's WIP marker
+in its own tree. The bookmark and anchor are publication mechanics, not a
 private state database.
+
+The anchors are the reason for the deprecation. Refreshing or integrating a
+shared workspace moves its anchor to the default tip, which rewrites every
+commit above the anchor's old position: other workspaces' anchors, their
+stacks, and their working copies. Refreshing the earliest-claimed of three
+shared workspaces rewrites the working-copy commit of all three. Each of those
+rewrites lands in a workspace another agent may be editing and hides the commit
+IDs saved there. Under feature-local visibility, refreshing or integrating a
+workspace leaves every other feature workspace's commits as they were.
+
+A claim that starts a workspace under `visibility = "shared"` still works, and
+reports the deprecation on stderr. Workspaces claimed that way keep working
+through `refresh`, `integrate`, `archive`, and `drop`. To leave shared
+visibility, change the setting: each live shared workspace keeps its anchor and
+stays shared until it is integrated or dropped, and only workspaces claimed
+afterwards are feature-local.
 
 A same-named bookmark is not sufficient evidence. Kata recognizes a shared
 anchor only when it is the feature/default common fork, the configured driver
@@ -171,9 +189,9 @@ second feature-local claim, which the default tree alone cannot reveal. A bare
 `start` workspace and an integrated workspace awaiting `drop` own nothing and
 block nothing.
 
-Shared WIP tickets belong to the workspace that claimed them. Other agents
-may read them, but must keep edits, notes, and status changes within their own
-claimed tickets. The bundled Kanban driver refuses `refresh` and `integrate`
+A WIP ticket belongs to the workspace that claimed it. Other agents may read
+it, but must keep edits, notes, and status changes within their own claimed
+tickets. The bundled Kanban driver refuses `refresh` and `integrate`
 with exit 2 when the feature changes unowned WIP tickets, listing the offending
 paths before any rebase or completion transition. `refresh --all` validates all
 targets first. Validation includes each unintegrated change, so an edit followed

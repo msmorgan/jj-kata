@@ -13,7 +13,7 @@ provision_hook = "scripts/provision-workspace" # unset by default
 
 [items]
 driver = "kanban" # or "scripts/items"
-visibility = "feature" # or "shared"; applies only to new claims
+visibility = "feature" # the default; "shared" is deprecated
 ```
 
 `[messages]` may override Kata's `start`, `claim`, `complete`, and `return`
@@ -21,12 +21,23 @@ commit-description templates with `{workspace}` and `{items}` fields.
 
 ## Item visibility and ownership state
 
-`[items] visibility = "feature"` is the default. Claims live only on their
-feature line, with no Kata bookmark, until integration.
+`[items] visibility = "feature"` is the default and the mode for new work.
+Claims live only on their feature line, with no Kata bookmark, until
+integration. To see active claims and their owners from any workspace, run
+`/PLUGIN/scripts/kata kanban wip`, which needs the bundled Kanban driver.
 
-`[items] visibility = "shared"` publishes new claims through a bookmarked
-anchor inside the default tree, so later work based on default sees active
-claim markers. Bare `start` never creates an anchor.
+`[items] visibility = "shared"` is deprecated for its rewrite cost. It records
+each new claim in a bookmarked anchor inside the default tree, and refreshing
+or integrating a shared workspace moves that anchor to the default tip, which
+rewrites every commit above the anchor's old position: other workspaces'
+anchors, their stacks, and their working copies. A claim that starts a
+workspace under this setting still works and reports the deprecation on
+stderr.
+
+The setting governs only a claim that starts a workspace; bare `start` never
+creates an anchor. After a change to `"feature"`, each live shared workspace
+stays shared, and `refresh`, `integrate`, `archive`, and `drop` keep working
+on it.
 
 Kata keeps no private claim ledger. A driver derives ownership from the base
 and revision context supplied by Kata. Shared ownership requires all visible
