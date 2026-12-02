@@ -337,9 +337,24 @@ unreadable payload — is silence, never a failed session.
 
 Claude Code and Codex share [`hooks/hooks.json`](hooks/hooks.json) and receive
 the orientation at `SessionStart`. Antigravity reads the plugin-root
-[`hooks.json`](hooks.json) and receives it as an ephemeral message on its first
-`PreInvocation`; later invocations return an empty response rather than
-repeating the guidance every turn.
+[`hooks.json`](hooks.json), which registers the same script on Antigravity's
+own `SessionStart` event. That event runs once when a conversation starts, and
+the script answers it with one `systemMessage` step, as Antigravity's
+[hook reference](https://antigravity.google/docs/hooks) specifies; the
+`ephemeralMessage` step that earlier releases sent is deprecated there.
+
+This was checked against that reference and with `agy plugin validate` under
+`agy` 1.5.21. Neither the reference nor `agy changelog` says which release
+introduced `SessionStart`, and Kata names no minimum Antigravity version. The
+same validator reports an event key it does not know as ignored, not as an
+error, so a CLI older than the event is expected to skip the registration and
+deliver no orientation.
+
+The script also answers a `PreInvocation` payload, the event Kata registered
+through 0.13.4. `PreInvocation` runs before every model invocation, and under
+`agy` 1.5.21 its `invocationNum` restarts at 0 on each turn, so there the script
+speaks at the start of every turn and returns an empty response for the turn's
+later invocations. That repetition is why no manifest registers it now.
 
 Orientation describes the directory a session started in, and a session
 spawned by another session may never receive it. A worker spawned from `default`
