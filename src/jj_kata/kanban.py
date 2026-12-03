@@ -211,11 +211,15 @@ class FolderKanbanDriver:
         workspace: str,
         owned: tuple[str, ...],
         base_revision: str,
+        line_revisions: tuple[str, ...],
         paths: set[str],
     ) -> None:
+        # A claim shows on the line that holds it before it shows anywhere
+        # below, so WIP is read where the workspace forked and again on every
+        # line its changes fold through.
         foreign = {
             identifier
-            for revision in (base_revision, "default@")
+            for revision in (base_revision, *line_revisions)
             for identifier in self._revision_cards(root, revision).get(
                 self.settings.wip, {}
             )

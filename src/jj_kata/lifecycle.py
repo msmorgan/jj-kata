@@ -210,6 +210,15 @@ class Lifecycle:
         """
         return line.workspace == "default" or line.workspace in self.lines
 
+    def lineage(self, name: str) -> list[TargetLine]:
+        """Name the lines that the changes of the workspace ``name`` fold
+        through: its target, that target's target, and so on up to the
+        persistent line they end on."""
+        lines = [target_of(name)]
+        while not self.is_persistent(lines[-1]):
+            lines.append(target_of(lines[-1].workspace))
+        return lines
+
     def require_line(
         self, line: TargetLine, named_by: str, *, orphan: str | None = None
     ) -> None:
@@ -1181,16 +1190,24 @@ class Lifecycle:
         self, name: str, items: tuple[str, ...] | None = None
     ) -> None:
         # The check protects the WIP tickets that other workspaces have
-        # claimed. Claims stay on the default line, and a workspace on another
-        # line never folds into it, so nothing there can reach a claimed
-        # ticket: on its own line, ticket files are ordinary files.
-        if self.item_driver is None or not target_of(name).takes_claims:
+        # claimed. Claims stay on the default line, so it runs for every
+        # workspace whose changes fold into that line: one that targets
+        # `default`, and a shard below one, which folds in through its
+        # parent. Nothing below a declared line can reach a claimed ticket:
+        # there, ticket files are ordinary files.
+        lineage = self.lineage(name)
+        if self.item_driver is None or not lineage[-1].takes_claims:
             return
+        # A ticket the parent claimed after a shard forked is in WIP at the
+        # parent's `@` and nowhere in the shard's tree, as a shared claim is
+        # at `default@` for a workspace that forked before it. The driver is
+        # therefore given the working copy of every line on the way.
         self.item_driver.validate_edits(
             root=self.workspace_root(name),
             workspace=name,
             owned=self.owned_items(name) if items is None else items,
             base_revision=target_of(name).base(name),
+            line_revisions=tuple(line.working_copy for line in lineage),
             paths=self._unintegrated_paths(name),
         )
 

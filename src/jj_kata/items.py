@@ -26,6 +26,7 @@ class ItemDriver(Protocol):
         workspace: str,
         owned: tuple[str, ...],
         base_revision: str,
+        line_revisions: tuple[str, ...],
         paths: set[str],
     ) -> None: ...
 
@@ -95,6 +96,7 @@ class ExternalDriver:
         workspace: str,
         owned: tuple[str, ...],
         base_revision: str,
+        line_revisions: tuple[str, ...],
         paths: set[str],
     ) -> None:
         # Protocol v1 has no edit-validation action or definition of WIP.

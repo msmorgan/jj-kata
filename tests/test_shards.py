@@ -5,12 +5,15 @@ from pathlib import Path
 import pytest
 from test_target_lines import (
     add_line,
+    board_repo,
     commit_file,
     commit_ids,
     description,
     init_repo,
     jj,
     kata,
+    release_line,
+    start_ticket_by_hand,
     subjects,
     workspaces,
 )
@@ -509,3 +512,86 @@ def test_a_shard_below_an_orphan_is_refused_with_it(tmp_path: Path) -> None:
     assert "'parent+a+x' targets 'parent+a', which kata cannot act on" in result.stderr
     assert "'parent+a' targets 'parent'" in result.stderr
     assert commit_ids(repo, "all()") == before
+
+
+def note_on(workspace: Path, ticket: str) -> None:
+    """Close a change in ``workspace`` that edits the ticket file ``ticket``."""
+    (workspace / ticket).write_text("a note from this workspace\n")
+    jj(workspace, "commit", "-m", "docs: note progress on a ticket")
+
+
+@pytest.mark.parametrize("command", ["refresh", "integrate", "refresh-all"])
+def test_a_shard_that_edits_its_parents_ticket_is_refused(
+    tmp_path: Path, command: str
+) -> None:
+    repo = ticket_repo(tmp_path, "tkt")
+    kata(repo, "claim", "tkt")
+    kata(repo, "start", "a", "--onto", "tkt")
+    workspace = repo / ".workspaces/tkt+a"
+    ticket = "docs/tickets/wip/tkt.md"
+    note_on(workspace, ticket)
+    before = commit_ids(repo, "all()")
+
+    if command == "refresh-all":
+        result = kata(repo, "refresh", "--all", check=False)
+    else:
+        result = kata(workspace, command, check=False)
+
+    assert result.returncode == 2
+    assert "tkt+a changes unowned WIP item paths" in result.stderr
+    assert ticket in result.stderr
+    assert commit_ids(repo, "all()") == before
+
+
+def test_a_shard_is_held_to_a_ticket_its_parent_claimed_after_the_fork(
+    tmp_path: Path,
+) -> None:
+    repo = ticket_repo(tmp_path, "tkt", "later")
+    kata(repo, "claim", "tkt")
+    kata(repo, "start", "a", "--onto", "tkt")
+    kata(repo, "claim", "later", "--into", "tkt")
+    ticket = "docs/tickets/planned/later.md"
+    note_on(repo / ".workspaces/tkt+a", ticket)
+    before = commit_ids(repo, "all()")
+
+    result = kata(repo, "refresh", "tkt+a", check=False)
+
+    assert result.returncode == 2
+    assert "tkt+a changes unowned WIP item paths" in result.stderr
+    assert ticket in result.stderr
+    assert commit_ids(repo, "all()") == before
+
+
+def test_a_shard_of_a_shard_is_held_to_the_ticket_claimed_above_it(
+    tmp_path: Path,
+) -> None:
+    repo = ticket_repo(tmp_path, "tkt")
+    kata(repo, "claim", "tkt")
+    kata(repo, "start", "a", "--onto", "tkt")
+    kata(repo, "start", "x", "--onto", "tkt+a")
+    ticket = "docs/tickets/wip/tkt.md"
+    note_on(repo / ".workspaces/tkt+a+x", ticket)
+    before = commit_ids(repo, "all()")
+
+    result = kata(repo, "integrate", "tkt+a+x", check=False)
+
+    assert result.returncode == 2
+    assert "tkt+a+x changes unowned WIP item paths" in result.stderr
+    assert ticket in result.stderr
+    assert commit_ids(repo, "all()") == before
+
+
+def test_ticket_files_are_ordinary_files_to_a_shard_below_a_declared_line(
+    tmp_path: Path,
+) -> None:
+    repo = board_repo(tmp_path)
+    release_line(repo)
+    kata(repo, "start", "fix", "--onto", "release")
+    start_ticket_by_hand(repo / ".workspaces/release+fix")
+    kata(repo, "start", "part", "--onto", "release+fix")
+    note_on(repo / ".workspaces/release+fix+part", "docs/tickets/wip/tkt.md")
+
+    kata(repo, "refresh", "release+fix+part")
+    kata(repo, "integrate", "release+fix+part")
+
+    assert description(repo, "release+fix@-") == "docs: note progress on a ticket"
