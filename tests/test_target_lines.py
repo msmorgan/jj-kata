@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -247,3 +248,377 @@ def test_claim_refuses_to_claim_into_a_declared_line(
     assert result.returncode == 2
     assert "'release' is a declared line" in result.stderr
     assert commit_ids(repo, "all()") == before
+
+
+def line_repo(tmp_path: Path) -> tuple[Path, Path]:
+    repo = init_repo(tmp_path, 'lines = ["site"]\n')
+    return repo, add_line(repo)
+
+
+def on_line(repo: Path, line: str, name: str) -> Path:
+    """Put a workspace named for ``line`` at the line's tip."""
+    workspace = repo / ".workspaces" / f"{line}+{name}"
+    workspace.parent.mkdir(exist_ok=True)
+    jj(repo, "workspace", "add", str(workspace), "-r", f"{line}@-")
+    return workspace
+
+
+def commit_file(workspace: Path, name: str, message: str) -> None:
+    (workspace / name).write_text(f"{name}\n")
+    jj(workspace, "commit", "-m", message)
+
+
+def description(repo: Path, revset: str) -> str:
+    return jj(
+        repo, "log", "--no-graph", "-r", revset, "-T", "description"
+    ).stdout.strip()
+
+
+def test_start_takes_one_segment_as_the_name(tmp_path: Path) -> None:
+    repo, _ = line_repo(tmp_path)
+
+    result = kata(repo, "start", "site+fix", check=False)
+
+    assert result.returncode == 2
+    assert "kata writes '+' itself" in result.stderr
+    assert workspaces(repo) == ["default", "site"]
+
+
+def test_claim_takes_one_segment_as_the_name(tmp_path: Path) -> None:
+    repo = board_repo(tmp_path)
+    release_line(repo)
+
+    result = kata(repo, "claim", "tkt", "--name", "release+fix", check=False)
+
+    assert result.returncode == 2
+    assert "kata writes '+' itself" in result.stderr
+    assert workspaces(repo) == ["default", "release"]
+    assert (repo / "docs/tickets/planned/tkt.md").is_file()
+
+
+@pytest.mark.parametrize("where", ["default", "inside"])
+def test_refresh_rebases_a_workspace_onto_its_own_line(
+    tmp_path: Path, where: str
+) -> None:
+    repo, site = line_repo(tmp_path)
+    workspace = on_line(repo, "site", "fix")
+    commit_file(workspace, "fix.html", "site: fix")
+    commit_file(site, "news.html", "site: news")
+
+    if where == "default":
+        result = kata(repo, "refresh", "site+fix")
+    else:
+        result = kata(workspace, "refresh")
+
+    assert "refreshed site+fix" in result.stderr
+    assert commit_ids(repo, "site+fix@--") == commit_ids(repo, "site@-")
+    assert (workspace / "news.html").is_file()
+    assert not (workspace / "base.txt").exists()
+
+
+def test_refresh_all_refreshes_each_workspace_against_its_own_target(
+    tmp_path: Path,
+) -> None:
+    repo, site = line_repo(tmp_path)
+    kata(repo, "start", "feature-a")
+    commit_file(repo / ".workspaces/feature-a", "feature.txt", "feat: a")
+    commit_file(on_line(repo, "site", "fix"), "fix.html", "site: fix")
+    commit_file(repo, "trunk.txt", "trunk: move")
+    commit_file(site, "news.html", "site: news")
+    lines = commit_ids(repo, "::default@- | ::site@-")
+
+    result = kata(repo, "refresh", "--all")
+
+    assert "refreshed 2 workspace(s); 0 already current" in result.stderr
+    assert commit_ids(repo, "feature-a@--") == commit_ids(repo, "default@-")
+    assert commit_ids(repo, "site+fix@--") == commit_ids(repo, "site@-")
+    assert commit_ids(repo, "::default@- | ::site@-") == lines
+
+
+def test_integrate_refuses_a_workspace_behind_its_line(tmp_path: Path) -> None:
+    repo, site = line_repo(tmp_path)
+    commit_file(on_line(repo, "site", "fix"), "fix.html", "site: fix")
+    commit_file(site, "news.html", "site: news")
+    before = commit_ids(repo, "all()")
+
+    result = kata(repo, "integrate", "site+fix", check=False)
+
+    assert result.returncode == 2
+    assert "site+fix is behind site" in result.stderr
+    assert commit_ids(repo, "all()") == before
+
+
+@pytest.mark.parametrize("where", ["default", "inside"])
+def test_integrate_folds_a_workspace_into_its_line(tmp_path: Path, where: str) -> None:
+    repo, site = line_repo(tmp_path)
+    workspace = on_line(repo, "site", "fix")
+    commit_file(workspace, "fix.html", "site: fix")
+    line = commit_ids(repo, "::site@-")
+    default = commit_ids(repo, "::default@")
+
+    if where == "default":
+        kata(repo, "integrate", "site+fix")
+    else:
+        kata(workspace, "integrate")
+
+    assert description(repo, "site@-") == "site: fix"
+    assert commit_ids(repo, "::site@--") == line
+    assert commit_ids(repo, "site+fix@-") == commit_ids(repo, "site@-")
+    assert commit_ids(repo, "::default@") == default
+    assert (site / "fix.html").is_file()
+    assert not jj(site, "diff", "--name-only").stdout
+
+
+def test_integrate_keeps_an_unsnapshotted_edit_in_the_line_workspace(
+    tmp_path: Path,
+) -> None:
+    repo, site = line_repo(tmp_path)
+    commit_file(on_line(repo, "site", "fix"), "fix.html", "site: fix")
+    (site / "draft.html").write_text("in flight\n")
+
+    kata(repo, "integrate", "site+fix")
+
+    assert (site / "draft.html").read_text() == "in flight\n"
+    assert (site / "fix.html").is_file()
+    assert jj(site, "diff", "--name-only").stdout.split() == ["draft.html"]
+    assert description(repo, "site@-") == "site: fix"
+
+
+def test_integrate_names_a_merged_line(tmp_path: Path) -> None:
+    repo, site = line_repo(tmp_path)
+    commit_file(on_line(repo, "site", "fix"), "fix.html", "site: fix")
+    jj(site, "describe", "-m", "side a")
+    jj(site, "new", "@-", "-m", "side b")
+    jj(site, "new", "@", 'description(substring:"side a")', "-m", "site: merge")
+
+    result = kata(repo, "integrate", "site+fix", check=False)
+
+    assert result.returncode == 2
+    assert "site@ is a merge; the site line must be linear" in result.stderr
+
+
+def test_integrate_refuses_a_line_workspace_without_a_directory(
+    tmp_path: Path,
+) -> None:
+    repo, site = line_repo(tmp_path)
+    commit_file(on_line(repo, "site", "fix"), "fix.html", "site: fix")
+    shutil.rmtree(site)
+    before = commit_ids(repo, "all()")
+
+    result = kata(repo, "integrate", "site+fix", check=False)
+
+    assert result.returncode == 2
+    assert f"the site line's workspace has no directory at {site}" in result.stderr
+    assert commit_ids(repo, "all()") == before
+
+
+def test_archive_backs_a_workspace_out_to_its_line(tmp_path: Path) -> None:
+    repo, _ = line_repo(tmp_path)
+    workspace = on_line(repo, "site", "fix")
+    commit_file(workspace, "fix.html", "site: fix")
+
+    kata(workspace, "archive")
+
+    assert description(repo, 'bookmarks(exact:"archive-site+fix")') == "site: fix"
+    assert commit_ids(repo, "site+fix@-") == commit_ids(repo, "site@-")
+    assert not (workspace / "fix.html").exists()
+
+
+def test_drop_abandons_only_what_a_workspace_added_to_its_line(
+    tmp_path: Path,
+) -> None:
+    repo, _ = line_repo(tmp_path)
+    workspace = on_line(repo, "site", "fix")
+    commit_file(workspace, "fix.html", "site: fix")
+    line = commit_ids(repo, "::site@")
+
+    refused = kata(repo, "drop", "site+fix", check=False)
+    kata(repo, "drop", "site+fix", "--force")
+
+    assert refused.returncode == 2
+    assert "site+fix has un-integrated work" in refused.stderr
+    assert commit_ids(repo, "::site@") == line
+    assert not commit_ids(repo, 'description(substring:"site: fix")')
+    assert workspaces(repo) == ["default", "site"]
+    assert not workspace.exists()
+
+
+def stray(repo: Path) -> Path:
+    """Make a workspace whose name gives it a target that is no line.
+
+    ``parent`` is an ordinary feature workspace, which nothing can target yet.
+    """
+    kata(repo, "start", "parent")
+    workspace = repo / ".workspaces/parent+part"
+    jj(repo, "workspace", "add", str(workspace), "-r", "parent@-")
+    commit_file(workspace, "part.txt", "feat: part")
+    return workspace
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("refresh", "parent+part"),
+        ("integrate", "parent+part"),
+        ("drop", "parent+part"),
+        ("drop", "parent+part", "--force"),
+        ("claim", "tkt", "--into", "parent+part"),
+    ],
+)
+def test_default_refuses_a_workspace_whose_target_is_no_line(
+    tmp_path: Path, command: tuple[str, ...]
+) -> None:
+    repo = board_repo(tmp_path)
+    workspace = stray(repo)
+    before = commit_ids(repo, "all()")
+
+    result = kata(repo, *command, check=False)
+
+    assert result.returncode == 2
+    assert "'parent+part' targets 'parent'" in result.stderr
+    assert "neither 'default' nor a declared line" in result.stderr
+    assert commit_ids(repo, "all()") == before
+    assert (workspace / "part.txt").is_file()
+
+
+@pytest.mark.parametrize(
+    "command", [("refresh",), ("integrate",), ("archive",), ("claim", "tkt")]
+)
+def test_a_workspace_whose_target_is_no_line_refuses_its_own_commands(
+    tmp_path: Path, command: tuple[str, ...]
+) -> None:
+    repo = board_repo(tmp_path)
+    workspace = stray(repo)
+    before = commit_ids(repo, "all()")
+
+    result = kata(workspace, *command, check=False)
+
+    assert result.returncode == 2
+    assert "neither 'default' nor a declared line" in result.stderr
+    assert commit_ids(repo, "all()") == before
+
+
+def test_refresh_all_leaves_a_workspace_whose_target_is_no_line(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    stray(repo)
+    commit_file(repo, "trunk.txt", "trunk: move")
+    before = commit_ids(repo, "parent+part@")
+
+    result = kata(repo, "refresh", "--all")
+
+    assert "leaving parent+part untouched" in result.stderr
+    assert "refreshed 1 workspace(s); 0 already current" in result.stderr
+    assert commit_ids(repo, "parent+part@") == before
+
+
+def test_claim_passes_over_a_workspace_whose_target_is_no_line(
+    tmp_path: Path,
+) -> None:
+    repo = board_repo(tmp_path)
+    stray(repo)
+    orphan = repo.parent / "orphan"
+    jj(repo, "workspace", "add", "--name", "gone+orphan", str(orphan), "-r", "@-")
+
+    kata(repo, "claim", "tkt")
+
+    assert (repo / ".workspaces/tkt/docs/tickets/wip/tkt.md").is_file()
+    assert kata(repo, "kanban", "wip").stdout.splitlines() == ["tkt (wip) [tkt]"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("refresh", "site+fix"),
+        ("integrate", "site+fix"),
+        ("drop", "site+fix"),
+        ("drop", "site+fix", "--force"),
+    ],
+)
+def test_commands_refuse_a_workspace_whose_line_has_no_workspace(
+    tmp_path: Path, command: tuple[str, ...]
+) -> None:
+    repo, _ = line_repo(tmp_path)
+    workspace = on_line(repo, "site", "fix")
+    commit_file(workspace, "fix.html", "site: fix")
+    jj(repo, "workspace", "forget", "site")
+    before = commit_ids(repo, "all()")
+
+    result = kata(repo, *command, check=False)
+
+    assert result.returncode == 2
+    assert "no workspace is named 'site'" in result.stderr
+    assert commit_ids(repo, "all()") == before
+    assert (workspace / "fix.html").is_file()
+
+
+@pytest.mark.parametrize("command", ["refresh", "integrate", "archive"])
+def test_a_workspace_refuses_its_own_commands_when_its_line_has_no_workspace(
+    tmp_path: Path, command: str
+) -> None:
+    repo, _ = line_repo(tmp_path)
+    workspace = on_line(repo, "site", "fix")
+    commit_file(workspace, "fix.html", "site: fix")
+    jj(repo, "workspace", "forget", "site")
+    before = commit_ids(repo, "all()")
+
+    result = kata(workspace, command, check=False)
+
+    assert result.returncode == 2
+    assert "no workspace is named 'site'" in result.stderr
+    assert commit_ids(repo, "all()") == before
+    assert not jj(repo, "bookmark", "list").stdout
+
+
+@pytest.mark.parametrize("entry", ["into", "inside"])
+def test_claim_refuses_a_workspace_on_a_declared_line(
+    tmp_path: Path, entry: str
+) -> None:
+    repo = board_repo(tmp_path)
+    release_line(repo)
+    workspace = on_line(repo, "release", "fix")
+    before = commit_ids(repo, "all()")
+
+    if entry == "into":
+        result = kata(repo, "claim", "tkt", "--into", "release+fix", check=False)
+    else:
+        result = kata(workspace, "claim", "tkt", check=False)
+
+    assert result.returncode == 2
+    assert "claims stay on the default line" in result.stderr
+    assert commit_ids(repo, "all()") == before
+    assert (workspace / "docs/tickets/planned/tkt.md").is_file()
+
+
+def test_a_workspace_on_a_declared_line_owns_no_items(tmp_path: Path) -> None:
+    repo = board_repo(tmp_path)
+    release_line(repo)
+    workspace = on_line(repo, "release", "fix")
+    start_ticket_by_hand(workspace)
+
+    listed = kata(repo, "kanban", "wip")
+    ready = kata(repo, "kanban", "ready")
+    returned = kata(repo, "drop", "release+fix", "--return-items", check=False)
+    kata(repo, "claim", "tkt")
+
+    assert listed.stdout == ""
+    assert ready.stdout.splitlines() == ["tkt (planned)"]
+    assert returned.returncode == 2
+    assert "'release+fix' owns no work items" in returned.stderr
+    assert (workspace / "docs/tickets/wip/tkt.md").is_file()
+    assert (repo / ".workspaces/tkt/docs/tickets/wip/tkt.md").is_file()
+
+
+def test_ticket_files_on_a_declared_line_are_ordinary_files(tmp_path: Path) -> None:
+    repo = board_repo(tmp_path)
+    release = release_line(repo)
+    workspace = on_line(repo, "release", "fix")
+    start_ticket_by_hand(workspace)
+
+    kata(repo, "refresh", "release+fix")
+    kata(repo, "integrate", "release+fix")
+
+    assert description(repo, "release@-") == "tickets: start tkt on the release line"
+    assert (release / "docs/tickets/wip/tkt.md").is_file()
+    assert not (release / "docs/tickets/done").exists()

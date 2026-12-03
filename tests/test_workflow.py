@@ -1114,7 +1114,7 @@ def test_claim_passes_over_a_workspace_kata_cannot_name(tmp_path: Path) -> None:
     repo = init_repo(tmp_path)
     add_ticket(repo, "ticket-a")
     foreign = tmp_path / "foreign"
-    jj(repo, "workspace", "add", "--name", "odd+name", str(foreign), "-r", "default@-")
+    jj(repo, "workspace", "add", "--name", "odd/name", str(foreign), "-r", "default@-")
 
     workflow(repo, "claim", "ticket-a")
 

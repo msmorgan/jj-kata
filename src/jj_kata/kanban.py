@@ -626,7 +626,7 @@ def workspace_cards(args: argparse.Namespace, *, start: Path) -> tuple[Workspace
         default_cards.get(settings.done, {})
     )
     found: list[WorkspaceCard] = []
-    for workspace in lifecycle.features():
+    for workspace in lifecycle.claimants():
         visibility = lifecycle.workspace_visibility(workspace, lifecycle.default_root)
         if visibility == "shared":
             owned = lifecycle.ownership(workspace, lifecycle.default_root).items

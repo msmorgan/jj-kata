@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import KataError
-from .target import is_name
+from .target import is_segment
 
 CONFIG_NAME = "kata.toml"
 COMPAT_CONFIG_NAME = "jjkata.toml"
@@ -55,10 +55,10 @@ def declared_lines(config: dict[str, Any]) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(name, str) for name in value):
         raise KataError("lines must be an array of workspace names", 2)
     for name in value:
-        if not is_name(name):
+        if not is_segment(name):
             raise KataError(
-                "lines declares workspaces by name; a name uses letters, digits, "
-                f"'.', '_', and '-' and may not be 'default' (got {name!r})",
+                "lines declares workspaces by name; a line's name uses letters, "
+                f"digits, '.', '_', and '-' and may not be 'default' (got {name!r})",
                 2,
             )
     return tuple(dict.fromkeys(value))
