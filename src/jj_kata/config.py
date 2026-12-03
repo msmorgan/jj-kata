@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import KataError
+from .target import is_name
 
 CONFIG_NAME = "kata.toml"
 COMPAT_CONFIG_NAME = "jjkata.toml"
@@ -41,6 +42,26 @@ def find_config(start: Path) -> tuple[Path | None, dict[str, Any]]:
         if any((directory / name).is_file() for name in CONFIG_NAMES):
             return directory, load_config(directory)
     return None, {}
+
+
+def declared_lines(config: dict[str, Any]) -> tuple[str, ...]:
+    """Return the workspaces that ``lines`` declares to be persistent lines.
+
+    Only the names are checked. A line needs its workspace when a command uses
+    the line and not before: workspaces are local, so a fresh clone declares
+    lines it does not have yet.
+    """
+    value = config.get("lines", [])
+    if not isinstance(value, list) or not all(isinstance(name, str) for name in value):
+        raise KataError("lines must be an array of workspace names", 2)
+    for name in value:
+        if not is_name(name):
+            raise KataError(
+                "lines declares workspaces by name; a name uses letters, digits, "
+                f"'.', '_', and '-' and may not be 'default' (got {name!r})",
+                2,
+            )
+    return tuple(dict.fromkeys(value))
 
 
 def section(config: dict[str, Any], name: str) -> dict[str, Any]:

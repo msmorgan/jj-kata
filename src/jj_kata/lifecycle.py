@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from .boundaries import boundaries_installed
-from .config import load_config, section
+from .config import declared_lines, load_config, section
 from .divergence import DivergenceGuard, DivergenceStop
 from .errors import KataError
 from .items import ItemDriver, Transition, load_driver
@@ -50,6 +50,7 @@ class Lifecycle:
         self._require_jj_version()
         self._require_workspace_boundaries()
         self.config: dict[str, Any] = load_config(self.default_root)
+        self.lines = declared_lines(self.config)
         items = section(self.config, "items")
         self.claim_visibility = str(items.get("visibility", "feature"))
         if self.claim_visibility not in {"feature", "shared"}:
@@ -162,6 +163,32 @@ class Lifecycle:
                 f"be 'default' (got {name!r})",
                 2,
             )
+
+    def _feature_line(self, name: str) -> TargetLine:
+        """Return the line that the feature workspace ``name`` targets.
+
+        Every command resolves the workspace it acts on here, before it reads
+        or rewrites anything, so that a name which is not a feature's is
+        refused in one place.
+        """
+        self.validate_name(name)
+        if name in self.lines:
+            raise KataError(
+                f"{name!r} is a declared line, not a feature workspace; kata "
+                "never creates, claims into, refreshes, integrates, archives, or "
+                "drops a line",
+                2,
+            )
+        return target_of(name)
+
+    def features(self) -> list[str]:
+        """Name the live workspaces that are neither the coordinator nor a
+        declared line."""
+        return [
+            name
+            for name in self.workspace_names()
+            if name != "default" and name not in self.lines
+        ]
 
     def bookmark_revset(self, name: str) -> str:
         self.validate_name(name)
@@ -761,8 +788,7 @@ class Lifecycle:
         self, name: str, *, shared_claim: bool = False
     ) -> tuple[Path, Path | None]:
         self.require_default("start")
-        self.validate_name(name)
-        line = target_of(name)
+        line = self._feature_line(name)
         self.require_linear(line)
         self.require_forkable(line)
         provision = self._provision_path()
@@ -935,7 +961,7 @@ class Lifecycle:
         owners: dict[str, str] = {}
         if self.item_driver is None:
             return owners
-        for name in self.workspace_names():
+        for name in self.features():
             # jj accepts workspace names Kata cannot address. Such a workspace
             # was made outside Kata and cannot integrate through it, so it
             # holds no claim Kata could complete.
@@ -1000,7 +1026,7 @@ class Lifecycle:
         self._divergence_guard()
         if not items:
             raise KataError("claim needs at least one item", 2)
-        self.validate_name(into)
+        self._feature_line(into)
         ws_dir = self.workspace_root(into)
         if len(set(items)) != len(items):
             raise KataError("an item may only be named once", 2)
@@ -1201,6 +1227,7 @@ class Lifecycle:
         if self.on_default:
             raise KataError("'archive' runs from a feature workspace", 2)
         name = self.current_workspace_name()
+        self._feature_line(name)
         ws_dir = self.current_root
         self._require_empty_tip(name, ws_dir, command="archive")
         visibility = self._workspace_visibility(name, ws_dir)
@@ -1405,7 +1432,7 @@ class Lifecycle:
             self.require_default("refresh --all")
             if name:
                 raise KataError("refresh --all takes no workspace name", 2)
-            features = [item for item in self.workspace_names() if item != "default"]
+            features = self.features()
             self.bank_workspaces()
             features = [item for item in features if item not in self.unbankable]
             changed = 0
@@ -1431,6 +1458,7 @@ class Lifecycle:
                 raise KataError(
                     "refresh needs a workspace name on default, or --all", 2
                 )
+            self._feature_line(name)
             self.bank_workspaces()
             try:
                 if name in self.unbankable:
@@ -1451,6 +1479,7 @@ class Lifecycle:
         current = self.current_workspace_name()
         if name and name != current:
             raise KataError("a feature workspace may only refresh itself", 2)
+        self._feature_line(current)
         self.bank_workspaces()
         try:
             if current in self.unbankable:
@@ -1634,10 +1663,9 @@ class Lifecycle:
         if name is None and self.on_default:
             raise KataError("integrate needs a workspace name on default", 2)
         feature = name or self.current_workspace_name()
-        self.validate_name(feature)
+        line = self._feature_line(feature)
         self.require_self_or_default(feature)
         ws_dir = self.workspace_root(feature)
-        line = target_of(feature)
         self.require_linear(line)
         self._require_closed(feature, ws_dir)
         self._require_unconflicted(feature, ws_dir)
@@ -1893,7 +1921,7 @@ class Lifecycle:
         self.require_default("drop")
         if not name:
             raise KataError("drop needs a workspace name", 2)
-        self.validate_name(name)
+        self._feature_line(name)
         ws_dir = self.workspace_root(name)
         self._require_not_provisioning(name)
         self.snapshot_one(ws_dir)
