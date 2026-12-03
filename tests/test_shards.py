@@ -6,6 +6,7 @@ import pytest
 from test_target_lines import (
     commit_file,
     commit_ids,
+    description,
     init_repo,
     jj,
     kata,
@@ -119,3 +120,39 @@ def test_a_workspace_moves_again_once_nothing_is_built_on_it(tmp_path: Path) -> 
 
     assert "refreshed parent" in result.stderr
     assert commit_ids(repo, "parent@--") == commit_ids(repo, "default@-")
+
+
+def ticket_repo(tmp_path: Path, *tickets: str) -> Path:
+    repo = init_repo(tmp_path, '[items]\ndriver = "kanban"\n')
+    planned = repo / "docs/tickets/planned"
+    planned.mkdir(parents=True)
+    for ticket in tickets:
+        (planned / f"{ticket}.md").write_text(f"# {ticket}\n")
+    jj(repo, "commit", "-m", "tickets: add " + ", ".join(tickets))
+    return repo
+
+
+@pytest.mark.parametrize("entry", ["into", "inside"])
+def test_claim_adds_a_change_to_a_frozen_workspace_and_rewrites_none(
+    tmp_path: Path, entry: str
+) -> None:
+    repo = ticket_repo(tmp_path, "tkt", "later")
+    kata(repo, "claim", "tkt")
+    parent = repo / ".workspaces/tkt"
+    commit_file(parent, "own.txt", "feat: own")
+    commit_file(named_for(repo, "tkt", "a"), "a.txt", "feat: a")
+    (parent / "draft.txt").write_text("in flight\n")
+    closed = commit_ids(repo, "::tkt@- | ::tkt+a@")
+
+    if entry == "into":
+        kata(repo, "claim", "later", "--into", "tkt")
+    else:
+        kata(parent, "claim", "later")
+
+    assert commit_ids(repo, "::tkt@-- | ::tkt+a@") == closed
+    assert description(repo, "tkt@-") == "kata: claim later, tkt"
+    assert jj(parent, "diff", "--name-only").stdout.split() == ["draft.txt"]
+    assert kata(repo, "kanban", "wip").stdout.splitlines() == [
+        "later (wip) [tkt]",
+        "tkt (wip) [tkt]",
+    ]

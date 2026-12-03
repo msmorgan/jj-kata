@@ -1128,7 +1128,11 @@ class Lifecycle:
     def _claim_change(
         self, name: str, ws_dir: Path, paths: tuple[str, ...]
     ) -> str | None:
-        if not paths:
+        # The change a later claim is folded into, or None when the claim
+        # must be a change of its own. A frozen workspace's shards are built
+        # on its claim change, so folding into it would rewrite every one of
+        # them.
+        if not paths or self.shards(name):
             return None
         changes = self.jj.lines(
             "log",
