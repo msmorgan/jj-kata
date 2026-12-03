@@ -330,17 +330,16 @@ def test_start_onto_a_line_reports_the_work_it_forked_below(tmp_path: Path) -> N
     assert not (repo / ".workspaces/site+fix/draft.html").exists()
 
 
-@pytest.mark.parametrize("onto", ["nowhere", "feature-a", "site+fix", "bad/name", ""])
+@pytest.mark.parametrize("onto", ["nowhere", "site+fix", "bad/name", ""])
 def test_start_refuses_a_target_that_is_no_line(tmp_path: Path, onto: str) -> None:
     repo, _ = line_repo(tmp_path)
-    kata(repo, "start", "feature-a")
     before = workspaces(repo)
 
     result = kata(repo, "start", "fix", "--onto", onto, check=False)
 
     assert result.returncode == 2
     assert f"--onto names {onto!r}" in result.stderr
-    assert "neither 'default' nor a declared line" in result.stderr
+    assert "or a live feature workspace" in result.stderr
     assert workspaces(repo) == before
 
 
@@ -635,7 +634,7 @@ def test_default_refuses_a_workspace_whose_target_is_no_line(
 
     assert result.returncode == 2
     assert "'gone+part' targets 'gone'" in result.stderr
-    assert "neither 'default' nor a declared line" in result.stderr
+    assert "or a live feature workspace" in result.stderr
     assert commit_ids(repo, "all()") == before
     assert (workspace / "part.txt").is_file()
 
@@ -653,7 +652,7 @@ def test_a_workspace_whose_target_is_no_line_refuses_its_own_commands(
     result = kata(workspace, *command, check=False)
 
     assert result.returncode == 2
-    assert "neither 'default' nor a declared line" in result.stderr
+    assert "or a live feature workspace" in result.stderr
     assert commit_ids(repo, "all()") == before
 
 

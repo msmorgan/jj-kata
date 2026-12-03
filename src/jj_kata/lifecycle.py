@@ -198,32 +198,67 @@ class Lifecycle:
                 2,
             )
         line = target_of(name)
-        self.require_line(line, f"workspace {name!r} targets")
+        self.require_line(line, f"workspace {name!r} targets", orphan=name)
         return line
 
-    def require_line(self, line: TargetLine, named_by: str) -> None:
+    def is_persistent(self, line: TargetLine) -> bool:
+        """Whether the line outlives the work placed on it: ``default`` or a
+        declared line.
+
+        Any other target is a feature workspace, the parent of the shards
+        that target it, and is retired once its own work is integrated.
+        """
+        return line.workspace == "default" or line.workspace in self.lines
+
+    def require_line(
+        self, line: TargetLine, named_by: str, *, orphan: str | None = None
+    ) -> None:
         """Refuse a target that Kata does not place work on.
 
-        A target is ``default`` or a declared line. Declaring a line needs no
-        workspace, but using one does: every revset of the line is read from
-        the workspace of that name. ``named_by`` opens the refusal with what
-        named the target, a workspace's name or ``--onto``.
+        A target is ``default``, a declared line, or a live feature workspace.
+        Each has to be a workspace when a command uses it, because every
+        revset of the line is read from the workspace of that name. Declaring
+        a line needs no workspace until then.
+
+        ``named_by`` opens the refusal with what named the target: ``--onto``,
+        or the name of the existing workspace ``orphan``. An orphan has
+        outlived its target, and its refusal gives the two ways out.
         """
-        if line.workspace == "default":
+        target = line.workspace
+        if target == "default":
             return
-        if line.workspace not in self.lines:
+        live = target in self.workspace_names()
+        if target in self.lines:
+            if not live:
+                raise KataError(
+                    f"{named_by} the declared line {target!r}, but no workspace "
+                    f"is named {target!r}; add one on that line with "
+                    f"`jj workspace add --name {target} PATH -r REVISION`",
+                    2,
+                )
+            return
+        if not live or not is_name(target):
+            way_out = (
+                ""
+                if orphan is None
+                else f"; if the workspace {target!r} was forgotten, add it back "
+                f"with `jj workspace add --name {target} PATH -r REVISION`, or "
+                f"retire {orphan!r} with `jj workspace forget {orphan}`"
+            )
             raise KataError(
-                f"{named_by} {line.workspace!r}, which is neither 'default' nor "
-                "a declared line; lines are declared under `lines` in kata.toml",
+                f"{named_by} {target!r}, which is not 'default', a line declared "
+                f"under `lines` in kata.toml, or a live feature workspace{way_out}",
                 2,
             )
-        if line.workspace not in self.workspace_names():
+        # A parent is a feature workspace like any other, so its own target
+        # has to pass this same test, and so on up to a persistent line.
+        try:
+            self.feature_line(target)
+        except KataError as error:
             raise KataError(
-                f"{named_by} the declared line {line.workspace!r}, but no "
-                f"workspace is named {line.workspace!r}; add one on that line "
-                f"with `jj workspace add --name {line.workspace} PATH -r REVISION`",
-                2,
-            )
+                f"{named_by} {target!r}, which kata cannot act on: {error}",
+                error.code,
+            ) from error
 
     def shards(self, name: str) -> list[str]:
         """Name the live workspaces built on the feature workspace ``name``:
@@ -479,6 +514,39 @@ class Lifecycle:
             "workspace, then retry",
             2,
         )
+
+    def require_closed_parent(self, line: TargetLine) -> None:
+        # A fork from a persistent line leaves the line's open work behind and
+        # says so, because that work is someone else's. A shard is a part of
+        # its parent's work and almost certainly depends on what the parent
+        # has open, so it forks only once the parent has closed everything.
+        if self.is_persistent(line):
+            return
+        parent = line.workspace
+        summary = self._open_work_summary(line)
+        if summary is not None:
+            raise KataError(
+                f"{line.working_copy} holds open work ({summary}), which a shard "
+                f"forked from {line.tip} would lack; commit it in the {parent} "
+                "workspace, leaving an empty change, then retry",
+                2,
+            )
+        if self.jj.text(
+            "log",
+            "--no-graph",
+            "-r",
+            line.working_copy,
+            "-T",
+            "description",
+            "--ignore-working-copy",
+            cwd=self.default_root,
+        ).strip():
+            raise KataError(
+                f"{line.working_copy} is described but empty, and a shard forks "
+                f"only from a parent whose @ is empty and undescribed; finish or "
+                f"clear it in the {parent} workspace, then retry",
+                2,
+            )
 
     def _open_work_summary(self, line: TargetLine) -> str | None:
         # Deliberately without --ignore-working-copy, and run in the line's own
@@ -907,6 +975,7 @@ class Lifecycle:
         self._line_root(line)
         self.require_linear(line)
         self.require_forkable(line)
+        self.require_closed_parent(line)
         provision = self._provision_path()
         ws_dir = self.workspace_base() / name
         if ws_dir.exists():

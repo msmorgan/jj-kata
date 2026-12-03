@@ -55,7 +55,8 @@ class TargetLine:
 
         Claims stay on the default line. Another line carries its own copy of
         the board or none at all, so a claim made there would fork ticket
-        state.
+        state. A shard is a part of the work its parent claimed, and that
+        claim stays the parent's.
         """
         return self.workspace == "default"
 

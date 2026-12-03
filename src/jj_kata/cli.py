@@ -29,8 +29,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TARGET",
         default="default",
         help=(
-            "the line the workspace forks from and integrates into: default, or "
-            "a line declared in lines; another line names the workspace TARGET+NAME"
+            "what the workspace forks from and integrates into: default, a line "
+            "declared in lines, or a live feature workspace to split into "
+            "shards; any target but default names the workspace TARGET+NAME"
         ),
     )
 
