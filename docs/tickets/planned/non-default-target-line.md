@@ -50,8 +50,12 @@ Why the name, and why `+`:
 
 ## Acceptance criteria
 
-- `lines` in `kata.toml` declares line workspaces. Kata refuses with exit 2 when
-  a declared name is not a legal single-segment name or names no workspace.
+- `lines` in `kata.toml` declares line workspaces. A declared name that is not
+  a legal single-segment name, or is `default`, is a configuration error (exit
+  2). The workspace itself is needed only when a command uses the line:
+  workspaces are local, so a fresh clone declares lines it does not have yet.
+  `start --onto LINE` and commands on a `LINE+NAME` workspace refuse with exit 2
+  when no workspace is named LINE.
 - `start NAME --onto LINE`, run from `default`, creates the workspace
   `LINE+NAME` at `LINE@-`, in the directory of the same name, and runs the
   provision hook. It reports work in `LINE@` that the new workspace does not
