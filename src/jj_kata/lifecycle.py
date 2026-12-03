@@ -18,6 +18,7 @@ from .divergence import DivergenceGuard, DivergenceStop
 from .errors import KataError
 from .items import ItemDriver, Transition, load_driver
 from .jj import Jj, Result
+from .target import TargetLine, target_of
 
 EXPECTED_STOP = 69
 LOCK_TIMEOUT = 75
@@ -287,12 +288,19 @@ class Lifecycle:
         if not self.on_default and self.current_workspace_name() != name:
             raise KataError(f"cannot act on {name!r} from another feature workspace", 2)
 
-    def require_linear_default(self) -> None:
+    def _line_root(self, line: TargetLine) -> Path:
+        # The directory of the workspace that carries the line: the one place
+        # jj snapshots the line's working copy, and where the line's conflicts
+        # are resolved. Rewrites of the line are not issued from it; they are
+        # issued from default_root whatever the line is.
+        return self.workspace_root(line.workspace)
+
+    def require_linear(self, line: TargetLine) -> None:
         anchor = self.jj.run(
             "log",
             "--no-graph",
             "-r",
-            "default@- & fork_point(default@-)",
+            line.linear_tip,
             "-T",
             "change_id",
             "--ignore-working-copy",
@@ -301,21 +309,22 @@ class Lifecycle:
         ).stdout.strip()
         if not anchor:
             raise KataError(
-                "default@ is a merge; the coordinator line must be linear", 2
+                f"{line.working_copy} is a merge; the coordinator line must be linear",
+                2,
             )
 
-    def require_forkable_default(self) -> None:
-        # New workspaces fork from default@- so the coordinator's own in-flight
-        # change never leaks into a feature. When default@ is the only change on
-        # the coordinator line, that parent is root(), and the fork would hand
+    def require_forkable(self, line: TargetLine) -> None:
+        # New workspaces fork from the line's tip so the change in flight in
+        # its working copy never leaks into a feature. When that change is the
+        # only one on the line, the tip is root(), and the fork would hand
         # back a workspace with an empty tree instead of the repository.
-        if not self._live("default@- & root()"):
+        if not self._live(f"{line.tip} & root()"):
             return
         description = self.jj.text(
             "log",
             "--no-graph",
             "-r",
-            "default@",
+            line.working_copy,
             "-T",
             "description",
             "--ignore-working-copy",
@@ -323,32 +332,34 @@ class Lifecycle:
         ).strip()
         if description:
             raise KataError(
-                f"default@ ({self._change_id('default@')[:8]} "
+                f"{line.working_copy} ({self._change_id(line.working_copy)[:8]} "
                 f"{description.splitlines()[0]!r}) is the only change on the "
-                "coordinator line; kata forks feature workspaces from default@-, "
-                "which here is the empty root commit; run 'jj new' in the default "
-                "workspace, then retry",
+                f"coordinator line; kata forks feature workspaces from {line.tip}, "
+                "which here is the empty root commit; run 'jj new' in the "
+                f"{line.workspace} workspace, then retry",
                 2,
             )
         raise KataError(
             "the coordinator line has no committed change; kata forks feature "
-            "workspaces from default@-, which here is the empty root commit; commit "
-            "the repository content in the default workspace, then retry",
+            f"workspaces from {line.tip}, which here is the empty root commit; "
+            f"commit the repository content in the {line.workspace} workspace, "
+            "then retry",
             2,
         )
 
-    def _default_at_summary(self) -> str | None:
-        # Deliberately without --ignore-working-copy: an edit the coordinator has
-        # not snapshotted yet is exactly the content this reports on.
+    def _open_work_summary(self, line: TargetLine) -> str | None:
+        # Deliberately without --ignore-working-copy, and run in the line's own
+        # workspace so that it is the line's working copy jj snapshots: an edit
+        # not snapshotted there yet is exactly the content this reports on.
         if (
             self.jj.text(
                 "log",
                 "--no-graph",
                 "-r",
-                "default@",
+                line.working_copy,
                 "-T",
                 "empty",
-                cwd=self.default_root,
+                cwd=self._line_root(line),
             )
             == "true"
         ):
@@ -357,7 +368,7 @@ class Lifecycle:
             "log",
             "--no-graph",
             "-r",
-            "default@",
+            line.working_copy,
             "-T",
             "description",
             "--ignore-working-copy",
@@ -368,19 +379,22 @@ class Lifecycle:
         summary = description.splitlines()[0]
         if len(summary) > 60:
             summary = summary[:57] + "..."
-        return f"{self._change_id('default@')[:8]} {summary!r}"
+        return f"{self._change_id(line.working_copy)[:8]} {summary!r}"
 
-    def note_excluded_default_work(self, name: str, base: str, *, shared: bool) -> None:
-        # A feature forks below default@ by design, so coordinator work parked
-        # there is silently absent from it. Say so at creation: the alternative is
-        # discovering it as a missing file much later, or not at all.
-        summary = self._default_at_summary()
+    def note_excluded_work(
+        self, name: str, line: TargetLine, base: str, *, shared: bool
+    ) -> None:
+        # A feature forks below the line's working copy by design, so work
+        # parked there is silently absent from it. Say so at creation: the
+        # alternative is discovering it as a missing file much later, or not
+        # at all.
+        summary = self._open_work_summary(line)
         if summary is None:
             return
-        label = f"the {name} anchor" if shared else "default@-"
+        label = f"the {name} anchor" if shared else line.tip
         note(
             f"forked from {label} ({self._change_id(base)[:8]}); "
-            f"default@ ({summary}) is not in the new workspace"
+            f"{line.working_copy} ({summary}) is not in the new workspace"
         )
 
     def workspace_base(self) -> Path:
@@ -749,8 +763,9 @@ class Lifecycle:
     ) -> tuple[Path, Path | None]:
         self.require_default("start")
         self.validate_name(name)
-        self.require_linear_default()
-        self.require_forkable_default()
+        line = target_of(name)
+        self.require_linear(line)
+        self.require_forkable(line)
         provision = self._provision_path()
         ws_dir = self.workspace_base() / name
         if ws_dir.exists():
@@ -763,6 +778,9 @@ class Lifecycle:
         anchor_id = ""
         try:
             if shared_claim:
+                # A shared anchor is a change on the default line, and a claim
+                # never targets another line, so this deprecated branch names
+                # `default` itself instead of the target.
                 self._rewrite(
                     "new",
                     "--no-edit",
@@ -780,7 +798,7 @@ class Lifecycle:
                 )
                 revision = self.bookmark_revset(name)
             else:
-                revision = "default@-"
+                revision = line.tip
             self.jj.run(
                 "workspace", "add", str(ws_dir), "-r", revision, cwd=self.default_root
             )
@@ -789,7 +807,7 @@ class Lifecycle:
         except KataError:
             self._cleanup_created(name, anchor_id, ws_dir)
             raise
-        self.note_excluded_default_work(name, revision, shared=shared_claim)
+        self.note_excluded_work(name, line, revision, shared=shared_claim)
         return ws_dir, provision
 
     def _start(self, name: str, *, shared_claim: bool = False) -> Path:
@@ -1306,7 +1324,7 @@ class Lifecycle:
         )
 
     def _refresh_detach(self, name: str) -> bool:
-        self.require_linear_default()
+        self.require_linear(target_of(name))
         ws_dir = self.workspace_root(name)
         revset = f"default@..{name}@"
         if not self._changes(revset, cwd=ws_dir):
@@ -1322,7 +1340,7 @@ class Lifecycle:
         return True
 
     def _refresh_reorder(self, name: str) -> bool:
-        self.require_linear_default()
+        self.require_linear(target_of(name))
         ws_dir = self.workspace_root(name)
         if not self.bookmark_exists(name):
             raise KataError(f"{name!r} has no shared claim anchor", 2)
@@ -1600,7 +1618,7 @@ class Lifecycle:
         self.validate_name(feature)
         self.require_self_or_default(feature)
         ws_dir = self.workspace_root(feature)
-        self.require_linear_default()
+        self.require_linear(target_of(feature))
         self._require_closed(feature, ws_dir)
         self._require_unconflicted(feature, ws_dir)
         behind = self._changes(f"{feature}@-..default@- & ~empty()")

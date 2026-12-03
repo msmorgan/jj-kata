@@ -1,0 +1,54 @@
+"""The line a workspace forks from, refreshes onto, and integrates into.
+
+``default`` has a second role that this module knows nothing about. It is the
+coordinator: the workspace that holds Kata's configuration and lock, where
+``start``, ``claim``, and ``drop`` run, and from whose directory Kata issues
+its rewrites of other workspaces' changes. Code in that role names ``default``
+itself. Code that places a workspace's changes asks here for the workspace's
+target line, so that what a target can be is decided in ``target_of`` alone.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class TargetLine:
+    """A target line, named by the workspace that carries it.
+
+    Everything here is a revset for jj to evaluate when the command that uses
+    it runs. Nothing is resolved to a commit, because any rewrite can move
+    what these name.
+    """
+
+    workspace: str
+
+    @property
+    def working_copy(self) -> str:
+        """The line's open change. Integration inserts directly below it."""
+        return f"{self.workspace}@"
+
+    @property
+    def tip(self) -> str:
+        """The line's newest closed change: where a new workspace forks and
+        where a refresh rebases to."""
+        return f"{self.workspace}@-"
+
+    @property
+    def linear_tip(self) -> str:
+        """The tip, or nothing when the working copy is a merge.
+
+        Integration inserts directly above it, and a merge leaves no single
+        change to insert above.
+        """
+        return f"{self.tip} & fork_point({self.tip})"
+
+
+def target_of(workspace: str) -> TargetLine:
+    """Return the target line of the workspace with this name.
+
+    The name alone decides, so no command has to be told a target and nothing
+    else has to record one. Every name's target is ``default``.
+    """
+    return TargetLine("default")
