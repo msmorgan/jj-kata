@@ -36,8 +36,9 @@ jj --no-pager workspace add --name LINE PATH -r REVISION
 the workspace `LINE+NAME` at `LINE@-`. Its name is its target from then on:
 `refresh`, `integrate`, `archive`, and `drop` of `LINE+NAME` act against `LINE`
 as they act against `default` for any other workspace, and `refresh --all`
-refreshes each workspace against its own target. `--onto` accepts `default` or
-a declared line, and NAME holds no `+`.
+refreshes each workspace against its own target. Besides `default` and a
+declared line, `--onto` accepts a live feature workspace, which starts a
+[shard](../SKILL.md#1-start-or-claim-from-default) of it. NAME holds no `+`.
 
 A declared line is never a feature. `refresh --all` passes over it, and every
 lifecycle command that names it, or runs inside it, exits 2.

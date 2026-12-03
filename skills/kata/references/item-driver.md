@@ -40,8 +40,9 @@ change. stdin is one JSON object:
 repository. They may be null for `probe` and `claim`.
 
 Kata runs a driver only for workspaces that target `default`. Claims stay on
-the default line, so a workspace on a declared line (`LINE+NAME`) owns no
-items: no action runs for it, and `default@` is the only line a context names.
+the default line, so a `TARGET+NAME` workspace, on a declared line or a shard
+of a parent feature, owns no items: no action runs for it, and `default@` is
+the only line a context names.
 
 Exit zero and print one JSON object:
 

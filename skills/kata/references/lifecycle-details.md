@@ -31,17 +31,72 @@ Each of these exits 2 with nothing changed. Match the message:
 - `NAME is a declared line`: the command named a line, or ran inside one. Kata
   never refreshes, integrates, archives, or drops a line. Do the line's work in
   a workspace started with `start NAME --onto LINE`.
-- `X, which is neither 'default' nor a declared line`: `--onto X`, or the name
-  of the workspace `X+NAME`, gives a target that `lines` does not declare. For
-  `--onto`, name `default` or a declared line. A workspace named `X+NAME` was
-  not created by Kata under the current configuration: report it to the user
-  and leave it as it is.
+- `--onto names X, which is not 'default', a line declared ..., or a live
+  feature workspace`: name one of those three. A feature workspace as the
+  target starts a shard of it.
+- `workspace X+NAME targets X, which is not 'default', ...`: no workspace is
+  named `X`. Follow [Orphaned shard](#orphaned-shard).
 - `no workspace is named LINE`, or `the LINE line's workspace has no directory`:
   `lines` declares the line, and this clone lacks its workspace or the
   workspace's directory. Report it to the user, and add the workspace only at
   a revision they name, as [configuration](configuration.md#lines) shows.
 - `claims stay on the default line`: the claim named `--onto`, or would land in
-  a `LINE+NAME` workspace. Claim into a workspace that targets `default`.
+  a `TARGET+NAME` workspace, which owns no items. Claim into a workspace that
+  targets `default`: for a shard of a claimed ticket, the ticket's own
+  workspace.
+
+## Frozen parent
+
+`refresh`, `integrate`, `archive`, and `drop` exit 2 with `PARENT is frozen
+while it has shards (...)` when any live workspace is named `PARENT+...`,
+integrated or not. `drop --force` and `drop --return-items` are refused the
+same way. Nothing changed. Those commands would rebase or retire the closed
+changes that the named shards are built on.
+
+Unfreeze the parent by finishing every shard the message names, from
+`default`, then retry the refused command:
+
+```bash
+/PLUGIN/scripts/kata refresh PARENT+NAME
+/PLUGIN/scripts/kata integrate PARENT+NAME
+/PLUGIN/scripts/kata drop PARENT+NAME
+```
+
+A shard that has shards of its own is frozen the same way, so work from the
+deepest name upward. Use `drop PARENT+NAME --force` in place of all three
+only when the user wants that shard's work discarded.
+
+A frozen parent still takes new work. Its writer closes changes above the
+ones the shards are built on, and `claim ITEM --into PARENT` adds the claim as
+a change of its own. Each puts the shards behind: `integrate` of a shard then
+exits 2 with `PARENT+NAME is behind PARENT` until `refresh PARENT+NAME`
+catches it up.
+
+## Orphaned shard
+
+`workspace PARENT+NAME targets PARENT, which is not 'default', ...` means no
+workspace is named `PARENT`: it was forgotten outside Kata while `PARENT+NAME`
+lived on. Every command on `PARENT+NAME` exits 2 with nothing changed, `drop
+--force` included: Kata measures a shard's changes from its parent's `@`, and
+without one it cannot tell them from the parent's own. A shard below
+`PARENT+NAME` reports the same refusal after `which kata cannot act on`.
+
+Report it to the user, and act only on the choice they make:
+
+- Restore the parent: add its workspace back at the revision the user names,
+  normally the parent's last closed change. Every command on its shards then
+  works again:
+
+  ```bash
+  jj --no-pager workspace add --name PARENT PATH -r REVISION
+  ```
+
+- Retire the shard with jj, then remove its directory. Its closed changes stay
+  in the repository as an anonymous head for the user to keep or abandon:
+
+  ```bash
+  jj --no-pager workspace forget PARENT+NAME
+  ```
 
 ## Refresh every live feature
 
@@ -53,10 +108,11 @@ operation:
 ```
 
 Kata validates every workspace before refreshing any, and refreshes each
-against its own target. It passes over declared lines, and it reports and
-leaves untouched a workspace whose name gives a target that is neither
-`default` nor a declared line. It completes when it exits 0 and reports the
-changed and already-current workspace counts.
+against its own target, so shards are refreshed onto their parent. It passes
+over declared lines, and it reports and leaves untouched a
+[frozen parent](#frozen-parent) and an [orphaned shard](#orphaned-shard). It
+completes when it exits 0 and reports the changed and already-current
+workspace counts.
 
 ## Concurrent workspace edits
 

@@ -24,16 +24,19 @@ from `default`. This applies when only one agent is active too: the feature
 workspace is the unit of coordination and recovery.
 
 Inside a feature workspace, change only that feature and keep its ancestry on
-its **target** rather than another live feature. The target is the line the
+its **target** and on no other live workspace. The target is the line the
 workspace forks from, refreshes onto, and integrates into, and the workspace's
-name records it: `LINE+NAME` targets the declared line `LINE`, and a name with
-no `+` targets `default`. Bring deliberately closed work back through Kata's
-refresh and integration lifecycle.
+name records it: `TARGET+NAME` targets the workspace `TARGET`, a declared line
+or a parent feature, and a name with no `+` targets `default`. Bring
+deliberately closed work back through Kata's refresh and integration
+lifecycle.
 
 **A workspace has one writer at a time.** Sessions in one workspace share its
 working copy, so every jj command any of them runs snapshots the others'
 half-written files into the same change. Give each parallel writer its own
 workspace; research and verification may run read-only alongside the writer.
+Parallel writers on one feature each take a **shard**: a workspace that
+targets the feature's own workspace, its **parent**, and folds into it.
 
 **Treat WIP tickets owned by another workspace as read-only.** Ownership covers
 notes, dependencies, renames, deletions, and status moves. A bare `start` does
@@ -49,7 +52,7 @@ earlier change. Leave the owning workspace and claim untouched.
 A refresh or integration anywhere in the repository can hide saved commit IDs.
 For a baseline at your stack's base, evaluate
 `jj --no-pager new 'heads(::@ & ::default@)'` when needed, naming the target
-in place of `default` in a `LINE+NAME` workspace, or use its change ID; never
+in place of `default` in a `TARGET+NAME` workspace, or use its change ID; never
 reuse a saved commit hash.
 
 ## Launcher
@@ -87,6 +90,7 @@ configured. Choose `claim` for repository-defined work:
 ```bash
 /PLUGIN/scripts/kata start NAME
 /PLUGIN/scripts/kata start NAME --onto LINE
+/PLUGIN/scripts/kata start NAME --onto PARENT
 /PLUGIN/scripts/kata claim ITEM
 /PLUGIN/scripts/kata claim ITEM... --name NAME
 /PLUGIN/scripts/kata claim HOST_NAME --or-start
@@ -111,6 +115,18 @@ and that `refresh`, `integrate`, and `drop` stay with you. Brief every worker
 on every host, because session orientation may not reach a session you spawn.
 Once loaded, this skill gives the worker every other Kata rule, so the brief
 repeats none of them.
+
+Pass `--onto PARENT` to divide one live feature, claimed or not, among
+parallel writers. Close the parent's work first: Kata forks each shard
+`PARENT+NAME` from `PARENT@-` and refuses while `PARENT@` holds or describes
+anything. Start one shard per writer and assign each to a worker. A shard
+owns no items, so its parent's ticket is read-only to it.
+
+A parent is **frozen** while it has shards. Kata refuses to refresh,
+integrate, archive, or drop it, and jj holds the changes its shards are built
+on immutable inside it, so its writer adds new changes and amends none of
+those. Run steps 3-5 for every shard, then for the parent: dropping the last
+shard unfreezes it, and its integration completes the items it claimed.
 
 To attach more items to an existing workspace, run one of these and remain in
 the owning feature workspace afterward:
@@ -152,7 +168,8 @@ they are silent:
   change and the `kata: complete ...` change Kata adds, so a fine series still
   reads as one effort.
 - Squash each correction, review fixes included, into the unintegrated change
-  it corrects.
+  it corrects. In a frozen parent, correct a change that shards are built on
+  with a new change.
 
 This step is complete, and the feature closed, only when every unintegrated
 change of yours satisfies the rules that apply to it and the working-copy `@`

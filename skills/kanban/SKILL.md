@@ -31,8 +31,8 @@ Commands are read-only:
   workspace. Shared claims come from their visible claim moves. In
   feature-local visibility, tickets in WIP or done at a workspace tip are shown
   when they are not in either state at `default@`. Claims stay on the default
-  line, so a declared line and the `LINE+NAME` workspaces on it are never
-  listed.
+  line, so a declared line, the `LINE+NAME` workspaces on it, and a shard
+  `PARENT+NAME` are never listed: a shard's ticket shows under its parent.
 - `order` lists every unfinished item in topological order, breaking ties by
   configured column priority and item ID. It validates the whole graph first,
   including completed-only dependencies, and refuses an invalid graph.
