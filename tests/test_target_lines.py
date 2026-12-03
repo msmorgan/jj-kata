@@ -605,11 +605,11 @@ def test_drop_abandons_only_what_a_workspace_added_to_its_line(
 def stray(repo: Path) -> Path:
     """Make a workspace whose name gives it a target that is no line.
 
-    ``parent`` is an ordinary feature workspace, which nothing can target yet.
+    No workspace is named ``gone``, and ``lines`` does not declare it.
     """
-    kata(repo, "start", "parent")
-    workspace = repo / ".workspaces/parent+part"
-    jj(repo, "workspace", "add", str(workspace), "-r", "parent@-")
+    workspace = repo / ".workspaces/gone+part"
+    workspace.parent.mkdir(exist_ok=True)
+    jj(repo, "workspace", "add", str(workspace), "-r", "@-")
     commit_file(workspace, "part.txt", "feat: part")
     return workspace
 
@@ -617,11 +617,11 @@ def stray(repo: Path) -> Path:
 @pytest.mark.parametrize(
     "command",
     [
-        ("refresh", "parent+part"),
-        ("integrate", "parent+part"),
-        ("drop", "parent+part"),
-        ("drop", "parent+part", "--force"),
-        ("claim", "tkt", "--into", "parent+part"),
+        ("refresh", "gone+part"),
+        ("integrate", "gone+part"),
+        ("drop", "gone+part"),
+        ("drop", "gone+part", "--force"),
+        ("claim", "tkt", "--into", "gone+part"),
     ],
 )
 def test_default_refuses_a_workspace_whose_target_is_no_line(
@@ -634,7 +634,7 @@ def test_default_refuses_a_workspace_whose_target_is_no_line(
     result = kata(repo, *command, check=False)
 
     assert result.returncode == 2
-    assert "'parent+part' targets 'parent'" in result.stderr
+    assert "'gone+part' targets 'gone'" in result.stderr
     assert "neither 'default' nor a declared line" in result.stderr
     assert commit_ids(repo, "all()") == before
     assert (workspace / "part.txt").is_file()
@@ -662,14 +662,15 @@ def test_refresh_all_leaves_a_workspace_whose_target_is_no_line(
 ) -> None:
     repo = init_repo(tmp_path)
     stray(repo)
+    kata(repo, "start", "feature-a")
     commit_file(repo, "trunk.txt", "trunk: move")
-    before = commit_ids(repo, "parent+part@")
+    before = commit_ids(repo, "gone+part@")
 
     result = kata(repo, "refresh", "--all")
 
-    assert "leaving parent+part untouched" in result.stderr
+    assert "leaving gone+part untouched" in result.stderr
     assert "refreshed 1 workspace(s); 0 already current" in result.stderr
-    assert commit_ids(repo, "parent+part@") == before
+    assert commit_ids(repo, "gone+part@") == before
 
 
 def test_claim_passes_over_a_workspace_whose_target_is_no_line(
@@ -677,8 +678,6 @@ def test_claim_passes_over_a_workspace_whose_target_is_no_line(
 ) -> None:
     repo = board_repo(tmp_path)
     stray(repo)
-    orphan = repo.parent / "orphan"
-    jj(repo, "workspace", "add", "--name", "gone+orphan", str(orphan), "-r", "@-")
 
     kata(repo, "claim", "tkt")
 
