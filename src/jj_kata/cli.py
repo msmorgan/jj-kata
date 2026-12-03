@@ -24,16 +24,30 @@ def build_parser() -> argparse.ArgumentParser:
 
     start = commands.add_parser("start", help="start an ad-hoc feature workspace")
     start.add_argument("name")
+    start.add_argument(
+        "--onto",
+        metavar="TARGET",
+        default="default",
+        help=(
+            "the line the workspace forks from and integrates into: default, or "
+            "a line declared in lines; another line names the workspace TARGET+NAME"
+        ),
+    )
 
     claim = commands.add_parser("claim", help="claim repository-defined work items")
     claim.add_argument("tickets", nargs="+", metavar="ITEM")
     claim.add_argument("--name", metavar="WORKSPACE")
     claim.add_argument("--into", metavar="WORKSPACE")
     claim.add_argument("--or-start", action="store_true")
+    # Accepted only so that the lifecycle can refuse it and say why: claims
+    # stay on the default line.
+    claim.add_argument("--onto", metavar="TARGET", help=argparse.SUPPRESS)
 
     commands.add_parser("archive", help="preserve and back out closed workspace work")
 
-    refresh = commands.add_parser("refresh", help="bring feature work up to default")
+    refresh = commands.add_parser(
+        "refresh", help="bring feature work up to its target line"
+    )
     refresh.add_argument("name", nargs="?")
     refresh.add_argument("--all", action="store_true", dest="all_workspaces")
 
@@ -73,13 +87,14 @@ def dispatch(args: argparse.Namespace) -> int:
     lifecycle = Lifecycle()
     with lifecycle.lock():
         if args.command == "start":
-            print(lifecycle.start(args.name))
+            print(lifecycle.start(args.name, onto=args.onto))
         elif args.command == "claim":
             path = lifecycle.claim(
                 args.tickets,
                 into=args.into,
                 or_start=args.or_start,
                 workspace_name=args.name,
+                onto=args.onto,
             )
             if path:
                 print(path)

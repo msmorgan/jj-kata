@@ -59,6 +59,15 @@ class TargetLine:
         """
         return self.workspace == "default"
 
+    def name_for(self, segment: str) -> str:
+        """Name the workspace that is called ``segment`` and targets this line.
+
+        ``target_of`` reads the line back out of the result.
+        """
+        if self.workspace == "default":
+            return segment
+        return f"{self.workspace}{SEPARATOR}{segment}"
+
     @property
     def working_copy(self) -> str:
         """The line's open change. Integration inserts directly below it."""

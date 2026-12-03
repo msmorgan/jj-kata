@@ -198,29 +198,29 @@ class Lifecycle:
                 2,
             )
         line = target_of(name)
-        self.require_line(line, f"workspace {name!r}")
+        self.require_line(line, f"workspace {name!r} targets")
         return line
 
-    def require_line(self, line: TargetLine, wanted_by: str) -> None:
+    def require_line(self, line: TargetLine, named_by: str) -> None:
         """Refuse a target that Kata does not place work on.
 
         A target is ``default`` or a declared line. Declaring a line needs no
         workspace, but using one does: every revset of the line is read from
-        the workspace of that name.
+        the workspace of that name. ``named_by`` opens the refusal with what
+        named the target, a workspace's name or ``--onto``.
         """
         if line.workspace == "default":
             return
         if line.workspace not in self.lines:
             raise KataError(
-                f"{wanted_by} targets {line.workspace!r}, which is neither "
-                "'default' nor a declared line; declare it under `lines` if it "
-                "is one",
+                f"{named_by} {line.workspace!r}, which is neither 'default' nor "
+                "a declared line; lines are declared under `lines` in kata.toml",
                 2,
             )
         if line.workspace not in self.workspace_names():
             raise KataError(
-                f"{wanted_by} targets the declared line {line.workspace!r}, but "
-                f"no workspace is named {line.workspace!r}; add one on that line "
+                f"{named_by} the declared line {line.workspace!r}, but no "
+                f"workspace is named {line.workspace!r}; add one on that line "
                 f"with `jj workspace add --name {line.workspace} PATH -r REVISION`",
                 2,
             )
@@ -852,11 +852,19 @@ class Lifecycle:
         note(f"provisioned workspace {ws_dir}")
 
     def _create(
-        self, name: str, *, shared_claim: bool = False
+        self, segment: str, *, onto: str = "default", shared_claim: bool = False
     ) -> tuple[Path, Path | None]:
+        # Creation is the only place a target is given. The workspace's name
+        # records it, and every later command reads it back from there.
         self.require_default("start")
-        self.validate_segment(name)
+        self.validate_segment(segment)
+        self.require_line(TargetLine(onto), "--onto names")
+        name = TargetLine(onto).name_for(segment)
         line = self.feature_line(name)
+        # The report of the work this fork leaves behind snapshots the line's
+        # working copy where it is checked out. Asking for that directory now
+        # refuses a line without one before anything is created.
+        self._line_root(line)
         self.require_linear(line)
         self.require_forkable(line)
         provision = self._provision_path()
@@ -903,14 +911,11 @@ class Lifecycle:
         self.note_excluded_work(name, line, revision, shared=shared_claim)
         return ws_dir, provision
 
-    def _start(self, name: str, *, shared_claim: bool = False) -> Path:
-        ws_dir, provision = self._create(name, shared_claim=shared_claim)
+    def start(self, name: str, *, onto: str = "default") -> Path:
+        self._divergence_guard()
+        ws_dir, provision = self._create(name, onto=onto)
         self._provision(provision, ws_dir)
         return ws_dir
-
-    def start(self, name: str) -> Path:
-        self._divergence_guard()
-        return self._start(name)
 
     def _driver(self) -> ItemDriver:
         if self.item_driver is None:
@@ -1232,8 +1237,19 @@ class Lifecycle:
         into: str | None = None,
         or_start: bool = False,
         workspace_name: str | None = None,
+        onto: str | None = None,
     ) -> Path | None:
         self._divergence_guard()
+        if onto is not None:
+            # `start` takes a target and `claim` never does, whatever the
+            # target is: a release line carries its own copy of the board, so
+            # a claim made there would fork ticket state.
+            raise KataError(
+                "claim takes no --onto: claims stay on the default line; "
+                "`kata start NAME --onto LINE` starts a workspace on another "
+                "line, and that workspace claims nothing",
+                2,
+            )
         if into:
             if or_start or workspace_name:
                 raise KataError("--into does not combine with --or-start or --name", 2)

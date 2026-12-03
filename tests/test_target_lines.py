@@ -268,10 +268,169 @@ def commit_file(workspace: Path, name: str, message: str) -> None:
     jj(workspace, "commit", "-m", message)
 
 
+def subjects(repo: Path, revset: str) -> list[str]:
+    template = 'description.first_line() ++ "\\n"'
+    log = jj(repo, "log", "--no-graph", "-r", revset, "-T", template)
+    return log.stdout.splitlines()
+
+
 def description(repo: Path, revset: str) -> str:
-    return jj(
-        repo, "log", "--no-graph", "-r", revset, "-T", "description"
-    ).stdout.strip()
+    (subject,) = subjects(repo, revset)
+    return subject
+
+
+def test_start_onto_a_declared_line_forks_from_that_line(tmp_path: Path) -> None:
+    repo, _ = line_repo(tmp_path)
+
+    result = kata(repo, "start", "fix", "--onto", "site")
+
+    workspace = repo / ".workspaces/site+fix"
+    assert Path(result.stdout.strip()) == workspace
+    assert workspaces(repo) == ["default", "site", "site+fix"]
+    assert commit_ids(repo, "site+fix@-") == commit_ids(repo, "site@-")
+    assert (workspace / "index.html").is_file()
+    assert not (workspace / "base.txt").exists()
+    assert "is not in the new workspace" not in result.stderr
+
+
+def test_start_onto_default_is_a_plain_start(tmp_path: Path) -> None:
+    repo, _ = line_repo(tmp_path)
+
+    result = kata(repo, "start", "fix", "--onto", "default")
+
+    assert Path(result.stdout.strip()) == repo / ".workspaces/fix"
+    assert workspaces(repo) == ["default", "fix", "site"]
+    assert commit_ids(repo, "fix@-") == commit_ids(repo, "default@-")
+
+
+def test_start_onto_a_line_runs_the_provision_hook(tmp_path: Path) -> None:
+    repo = init_repo(
+        tmp_path, 'lines = ["site"]\nprovision_hook = "scripts/provision-workspace"\n'
+    )
+    add_line(repo)
+    marker = tmp_path / "provisioned.txt"
+    hook = repo / "scripts/provision-workspace"
+    hook.parent.mkdir()
+    hook.write_text(f'#!/bin/sh\necho "$1" > {marker}\n')
+    hook.chmod(0o755)
+
+    kata(repo, "start", "fix", "--onto", "site")
+
+    assert marker.read_text().strip() == str(repo / ".workspaces/site+fix")
+
+
+def test_start_onto_a_line_reports_the_work_it_forked_below(tmp_path: Path) -> None:
+    repo, site = line_repo(tmp_path)
+    (site / "draft.html").write_text("in flight\n")
+
+    result = kata(repo, "start", "fix", "--onto", "site")
+
+    assert "forked from site@-" in result.stderr
+    assert "site@ (uncommitted changes) is not in the new workspace" in result.stderr
+    assert not (repo / ".workspaces/site+fix/draft.html").exists()
+
+
+@pytest.mark.parametrize("onto", ["nowhere", "feature-a", "site+fix", "bad/name", ""])
+def test_start_refuses_a_target_that_is_no_line(tmp_path: Path, onto: str) -> None:
+    repo, _ = line_repo(tmp_path)
+    kata(repo, "start", "feature-a")
+    before = workspaces(repo)
+
+    result = kata(repo, "start", "fix", "--onto", onto, check=False)
+
+    assert result.returncode == 2
+    assert f"--onto names {onto!r}" in result.stderr
+    assert "neither 'default' nor a declared line" in result.stderr
+    assert workspaces(repo) == before
+
+
+def test_start_refuses_a_line_that_has_no_workspace(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path, 'lines = ["site"]\n')
+
+    result = kata(repo, "start", "fix", "--onto", "site", check=False)
+
+    assert result.returncode == 2
+    assert "no workspace is named 'site'" in result.stderr
+    assert workspaces(repo) == ["default"]
+    assert not (repo / ".workspaces/site+fix").exists()
+
+
+def test_start_refuses_a_line_workspace_without_a_directory(tmp_path: Path) -> None:
+    repo, site = line_repo(tmp_path)
+    shutil.rmtree(site)
+
+    result = kata(repo, "start", "fix", "--onto", "site", check=False)
+
+    assert result.returncode == 2
+    assert f"the site line's workspace has no directory at {site}" in result.stderr
+    assert workspaces(repo) == ["default", "site"]
+    assert not (repo / ".workspaces/site+fix").exists()
+
+
+def test_start_names_a_line_that_has_no_committed_change(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path, 'lines = ["site"]\n')
+    jj(
+        repo,
+        "workspace",
+        "add",
+        "--name",
+        "site",
+        str(tmp_path / "site"),
+        "-r",
+        "root()",
+    )
+
+    result = kata(repo, "start", "fix", "--onto", "site", check=False)
+
+    assert result.returncode == 2
+    assert "the site line has no committed change" in result.stderr
+    assert "in the site workspace" in result.stderr
+    assert workspaces(repo) == ["default", "site"]
+
+
+@pytest.mark.parametrize("onto", ["release", "default"])
+def test_claim_refuses_onto(tmp_path: Path, onto: str) -> None:
+    repo = board_repo(tmp_path)
+    release_line(repo)
+
+    result = kata(repo, "claim", "tkt", "--onto", onto, check=False)
+
+    assert result.returncode == 2
+    assert "claims stay on the default line" in result.stderr
+    assert "usage:" not in result.stderr
+    assert workspaces(repo) == ["default", "release"]
+    assert (repo / "docs/tickets/planned/tkt.md").is_file()
+
+
+def test_a_workspace_lives_its_whole_life_on_an_unrelated_line(tmp_path: Path) -> None:
+    repo, site = line_repo(tmp_path)
+    kata(repo, "start", "bystander")
+    commit_file(repo / ".workspaces/bystander", "feature.txt", "feat: bystander")
+    kata(repo, "start", "sibling", "--onto", "site")
+    commit_file(repo / ".workspaces/site+sibling", "sibling.html", "site: sibling")
+    others = "::default@ | ::bystander@ | ::site+sibling@"
+    untouched = commit_ids(repo, others)
+
+    kata(repo, "start", "fix", "--onto", "site")
+    workspace = repo / ".workspaces/site+fix"
+    commit_file(workspace, "fix.html", "site: fix")
+    commit_file(site, "news.html", "site: news")
+    behind = kata(repo, "integrate", "site+fix", check=False)
+    kata(repo, "refresh", "site+fix")
+    kata(repo, "integrate", "site+fix")
+    kata(repo, "drop", "site+fix")
+
+    assert behind.returncode == 2
+    assert subjects(repo, "::site@- ~ root()") == [
+        "site: fix",
+        "site: news",
+        "site: first page",
+    ]
+    assert (site / "fix.html").is_file()
+    assert not jj(site, "diff", "--name-only").stdout
+    assert workspaces(repo) == ["bystander", "default", "site", "site+sibling"]
+    assert not workspace.exists()
+    assert commit_ids(repo, others) == untouched
 
 
 def test_start_takes_one_segment_as_the_name(tmp_path: Path) -> None:

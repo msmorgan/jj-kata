@@ -41,6 +41,19 @@ def test_a_name_with_an_illegal_segment_names_no_workspace(name: str) -> None:
     assert not is_name(name)
 
 
+@pytest.mark.parametrize(
+    ("target", "name"),
+    [("default", "fix"), ("site", "site+fix"), ("ticket+part-a", "ticket+part-a+fix")],
+)
+def test_a_line_names_a_workspace_so_that_the_name_targets_it(
+    target: str, name: str
+) -> None:
+    line = TargetLine(target)
+
+    assert line.name_for("fix") == name
+    assert target_of(name) == line
+
+
 def test_a_segment_holds_no_separator() -> None:
     assert is_segment("fix")
     assert not is_segment("site+fix")
