@@ -57,7 +57,10 @@ Why the name, and why `+`:
   provision hook. It reports work in `LINE@` that the new workspace does not
   include, as it does for `default@`.
 - `--onto` accepts `default` or a declared line and refuses anything else with
-  exit 2. `NAME` stays a single segment. `claim --onto` is refused.
+  exit 2. `NAME` stays a single segment.
+- No claim reaches a workspace on a declared line: `claim --onto`, `claim
+  --into` such a workspace, and `claim` run inside one are all refused with
+  exit 2. The claim and return paths keep naming `default` on that premise.
 - `refresh`, `integrate`, `archive`, and `drop` act against the target derived
   from the workspace's name. Integrating into a line rewrites only the
   integrated workspace and the line's `@`, and Kata updates the line's stale
