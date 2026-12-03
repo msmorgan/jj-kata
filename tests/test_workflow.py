@@ -2226,6 +2226,26 @@ def test_integrate_refuses_a_conflicted_default_line_before_mutation(
     assert commit_ids(repo, "::default@ | ::clean@") == before
 
 
+def test_integrate_stops_when_the_fold_conflicts_with_open_default_work(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    workflow(repo, "start", "clashing")
+    workspace = repo / ".workspaces/clashing"
+    (workspace / "base.txt").write_text("feature edit\n")
+    jj(workspace, "commit", "-m", "feat: conflicting edit")
+    (repo / "base.txt").write_text("coordinator edit\n")
+
+    result = workflow(repo, "integrate", "clashing", check=False)
+
+    assert result.returncode == 69
+    assert (
+        "folding clashing into default conflicts with the default line" in result.stderr
+    )
+    assert f"resolve it in {repo} with jj-sensei's harmony" in result.stderr
+    assert commit_ids(repo, "default@ & conflicts()")
+
+
 def test_rewrite_reports_update_stale_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
