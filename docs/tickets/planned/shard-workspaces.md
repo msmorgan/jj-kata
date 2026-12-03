@@ -17,6 +17,7 @@ uses the target mechanics of `non-default-target-line` unchanged:
 kata claim TICKET                  # workspace TICKET
 kata start part-a --onto TICKET    # workspace TICKET+part-a
 kata integrate TICKET+part-a       # folds into TICKET, below TICKET@
+kata drop TICKET+part-a            # TICKET is frozen until its shards are gone
 kata integrate TICKET              # folds the whole ticket into default
 ```
 
@@ -58,13 +59,16 @@ Antigravity's swarm mode, which divides one task among several authors.
   closed changes into the parent directly below the parent's `@`. A sibling
   shard's commit IDs are the same before and after.
 - While any `PARENT+*` workspace exists, `refresh`, `integrate`, `archive`, and
-  `drop` of PARENT refuse with exit 2 and name the children. `refresh --all`
-  skips such a parent and says so.
+  `drop` of PARENT refuse with exit 2 and name the children, `drop --force`
+  included. `refresh --all` skips such a parent and says so. `claim --into
+  PARENT` still works: it adds a change and rewrites none.
 - A shard owns no items. `claim` refuses inside a shard and with `--into` a
   shard. The parent's claim is not attributed to the shard by `claim`'s
   ownership survey or by `kata kanban wip`.
 - A shard that edits its parent's WIP ticket is refused at `refresh` and
-  `integrate`, as any edit to an unowned WIP ticket is.
+  `integrate`, as any edit to an unowned WIP ticket is. The check runs for a
+  shard whose chain of targets ends at `default`. It stays off for one that
+  ends at a declared line, where ticket files are ordinary files.
 - Session orientation in a shard names the parent as the line to stay on.
 - `skills/kata/SKILL.md` and `README.md` say that parallel writers within one
   ticket use shards, extending the one-writer rule, and that a parent with
