@@ -24,6 +24,18 @@ workspaces on it with `start --onto` and folds them into it, and never
 refreshes, integrates, archives, or drops the line itself.
 _Avoid_: Line workspace, branch, target workspace
 
+**Shard**: A workspace whose target is a live feature workspace, its parent.
+It forks from the parent's closed tip and folds in directly below the parent's
+`@`, so that one feature or claimed ticket can have several writers at once.
+It is named `PARENT+NAME`, claims nothing, and can itself be a parent.
+_Avoid_: Sub-workspace, child workspace, subtask
+
+**Parent**: A feature workspace that shards target. It is frozen while any
+`PARENT+...` workspace is live: Kata refuses to refresh, integrate, archive,
+or drop it, and its writer can add changes but cannot amend the ones its
+shards are built on. It holds the claim for the work its shards divide.
+_Avoid_: Base workspace, root workspace
+
 **Feature-local visibility**: A claim whose ticket transition exists only on
 the owning feature line until integration; `kata kanban wip` lists such claims
 across workspaces. It is the mode for new work, and its configuration value is

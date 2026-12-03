@@ -139,7 +139,8 @@ an integrated empty workspace have no unambiguous visible distinction.
 
 Every workspace has one target: the line it forks from, refreshes onto, and
 integrates into. The target is `default` unless the workspace is started on
-another line the repository keeps, such as a published site or a release line.
+another line the repository keeps, such as a published site or a release line,
+or on another feature workspace as one of its [shards](#shards).
 
 Such a line is a workspace that you create with jj and declare in `kata.toml`:
 
@@ -160,7 +161,8 @@ Start work on it from `default`:
 Kata creates the workspace `site+fix-typo` at `site@-`, in the directory of
 the same name under the workspace base, runs the provision hook, and reports
 what `site@` was holding, as it does for `default@`. `--onto` accepts
-`default` or a declared line, and `NAME` itself never contains `+`.
+`default`, a declared line, or a live feature workspace to
+[shard](#shards), and `NAME` itself never contains `+`.
 
 The name records the target, so no later command takes a flag. `refresh`,
 `integrate`, `archive`, and `drop` of `site+fix-typo` do against `site` what
@@ -196,6 +198,71 @@ commit, a bookmark would export to Git and need moving on every refresh, and a
 flag on every command would be easy to get wrong. `+` cannot occur in a `NAME`,
 so `TARGET+NAME` reads one way, and jj accepts it unquoted in revsets such as
 `site+fix-typo@`.
+
+## Shards
+
+A workspace has one writer at a time, because its sessions share one working
+copy. Parallel writers within one feature or claimed ticket therefore each take
+a shard: a workspace whose target is the feature's own workspace, its parent.
+A shard forks from the parent's closed tip and folds back into the parent, so
+the ticket still reaches `default` as one piece:
+
+```bash
+/PLUGIN/scripts/kata claim TICKET                  # workspace TICKET
+/PLUGIN/scripts/kata start part-a --onto TICKET    # workspace TICKET+part-a
+/PLUGIN/scripts/kata integrate TICKET+part-a       # folds into TICKET, below TICKET@
+/PLUGIN/scripts/kata drop TICKET+part-a            # TICKET is frozen until its shards are gone
+/PLUGIN/scripts/kata integrate TICKET              # folds the whole ticket into default
+```
+
+The default line then reads: the claim, the ticket's own changes, each shard's
+changes, the completion.
+
+A shard uses the [target mechanics](#target-lines) unchanged, with the parent
+as its target. `start NAME --onto PARENT` creates `PARENT+NAME` at `PARENT@-`,
+`refresh` rebases it onto `PARENT@-`, and `integrate` inserts its closed
+changes directly below `PARENT@` and updates the parent's working copy.
+Integrating a shard rewrites that shard and the parent's `@` and nothing else:
+a sibling shard keeps its commit IDs. A sibling is then behind the parent, and
+its own `integrate` refuses until `refresh` catches it up.
+
+The parent's `@` has to be empty and undescribed when a shard starts. For
+`default` and a declared line, Kata forks below the open work and says so. A
+shard almost certainly depends on what its parent has open, so Kata exits 2
+until the parent closes it.
+
+A parent is frozen while it has shards, integrated or not. `refresh`,
+`integrate`, `archive`, and `drop` of the parent exit 2 and name the shards,
+`drop --force` included, and `refresh --all` reports the parent and leaves it
+where it stands. Rebasing the parent would rewrite every shard under its
+writer. Dropping the last shard unfreezes it.
+
+The parent's writer keeps working while shards are live. Inside the parent,
+`@` stays writable and new changes close above the ones the shards are built
+on. Those cannot be amended: jj-sensei's guard holds them immutable inside the
+parent because other working copies sit on them. A correction to one is a new
+change. A change the parent closes puts its shards behind until they refresh.
+
+A shard claims nothing. `claim` refuses inside a shard and `--into` one, the
+parent's `integrate` completes the parent's items, and `kata kanban wip` and
+`claim`'s ownership check credit the ticket to the parent alone. `claim ITEM
+--into PARENT` still works while the parent is frozen: it adds the claim as a
+new change and rewrites none. The parent's ticket is read-only to a shard, as
+any WIP ticket is to a workspace that does not own it, and the bundled Kanban
+driver refuses the shard's `refresh` and `integrate` when it edits one. That
+check reads WIP at the shard's base, at `default@`, and at the `@` of every
+parent in between, so it also covers a ticket the parent claimed after the
+shard forked. It applies to a shard whose targets lead to `default`. Below a
+declared line it stays off, as it does for every workspace there.
+
+There is no depth limit: `start NAME --onto PARENT+part-a` shards a shard,
+under the same rules.
+
+A shard is orphaned when its parent's workspace is forgotten with jj while the
+shard lives on. Every command on it then exits 2, `drop --force` included,
+because Kata measures a shard's changes from its parent's `@`. Add the parent
+back with `jj workspace add --name PARENT PATH -r REVISION`, or retire the
+shard with `jj workspace forget`.
 
 ## Visibility
 
@@ -350,9 +417,9 @@ Inspection is grouped under one subcommand:
 `wip` is a repository-wide claim view. Shared claims are reported from the
 ticket moves recorded in their visible claim anchors. Feature-local claims are
 reported when a ticket is in WIP or done at the tip of a live workspace that
-targets `default` but is not in either state at `default@`. A declared line and
-the workspaces on it own nothing and are never listed. Each normal output line
-names the workspace that owns the view, for example
+targets `default` but is not in either state at `default@`. A declared line,
+the workspaces on it, and a [shard](#shards) own nothing and are never listed.
+Each normal output line names the workspace that owns the view, for example
 `ticket-a (wip) [ticket-a]`. The command reads snapshotted jj revisions without
 snapshotting any working copy.
 
