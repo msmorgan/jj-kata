@@ -2263,6 +2263,28 @@ def test_integrate_stops_when_the_fold_conflicts_with_open_default_work(
     assert commit_ids(repo, "default@ & conflicts()")
 
 
+def test_return_items_refuses_a_conflicted_feature(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path)
+    add_ticket(repo, "conflicted")
+    workflow(repo, "claim", "conflicted")
+    workspace = repo / ".workspaces/conflicted"
+    (workspace / "base.txt").write_text("feature edit\n")
+    jj(workspace, "commit", "-m", "feat: conflicting edit")
+    (repo / "base.txt").write_text("default edit\n")
+    jj(repo, "commit", "-m", "trunk: conflicting edit")
+    assert workflow(repo, "refresh", "conflicted", check=False).returncode == 69
+
+    result = workflow(repo, "drop", "conflicted", "--return-items", check=False)
+
+    assert result.returncode == 69
+    assert (
+        "conflicted has unresolved conflicts and cannot return items" in result.stderr
+    )
+    assert f"resolve it in {workspace} with jj-sensei's harmony" in result.stderr
+    assert (workspace / "docs/tickets/wip/conflicted.md").is_file()
+    assert not (repo / "docs/tickets/wip/conflicted.md").exists()
+
+
 def test_rewrite_reports_update_stale_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
