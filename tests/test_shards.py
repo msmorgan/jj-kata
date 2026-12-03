@@ -595,3 +595,73 @@ def test_ticket_files_are_ordinary_files_to_a_shard_below_a_declared_line(
     kata(repo, "integrate", "release+fix+part")
 
     assert description(repo, "release+fix@-") == "docs: note progress on a ticket"
+
+
+def test_a_shard_owns_no_items(tmp_path: Path) -> None:
+    repo = ticket_repo(tmp_path, "tkt")
+    kata(repo, "claim", "tkt")
+    kata(repo, "start", "a", "--onto", "tkt")
+
+    listed = kata(repo, "kanban", "wip")
+    ready = kata(repo, "kanban", "ready")
+    second = kata(repo, "claim", "tkt", "--name", "again", check=False)
+    returned = kata(repo, "drop", "tkt+a", "--return-items", check=False)
+
+    assert listed.stdout.splitlines() == ["tkt (wip) [tkt]"]
+    assert ready.stdout == ""
+    assert second.returncode == 2
+    assert "item 'tkt' is already claimed by workspace 'tkt'" in second.stderr
+    assert returned.returncode == 2
+    assert "'tkt+a' owns no work items" in returned.stderr
+    assert workspaces(repo) == ["default", "tkt", "tkt+a"]
+
+
+@pytest.mark.parametrize("entry", ["into", "inside"])
+def test_claim_refuses_a_shard(tmp_path: Path, entry: str) -> None:
+    repo = ticket_repo(tmp_path, "tkt", "later")
+    kata(repo, "claim", "tkt")
+    kata(repo, "start", "a", "--onto", "tkt")
+    workspace = repo / ".workspaces/tkt+a"
+    before = commit_ids(repo, "all()")
+
+    if entry == "into":
+        result = kata(repo, "claim", "later", "--into", "tkt+a", check=False)
+    else:
+        result = kata(workspace, "claim", "later", check=False)
+
+    assert result.returncode == 2
+    assert "claims stay on the default line" in result.stderr
+    assert commit_ids(repo, "all()") == before
+    assert (workspace / "docs/tickets/planned/later.md").is_file()
+
+
+def test_a_parent_claims_again_and_completes_every_item_it_holds(
+    tmp_path: Path,
+) -> None:
+    repo = ticket_repo(tmp_path, "tkt", "later")
+    kata(repo, "claim", "tkt")
+    workspace = shard(repo, "tkt", "a")
+    kata(repo, "claim", "later", "--into", "tkt")
+
+    behind = kata(repo, "integrate", "tkt+a", check=False)
+    kata(repo, "refresh", "tkt+a")
+    refreshed = (workspace / "docs/tickets/wip/later.md").is_file()
+    kata(repo, "integrate", "tkt+a")
+    kata(repo, "drop", "tkt+a")
+    kata(repo, "integrate", "tkt")
+
+    assert behind.returncode == 2
+    assert "tkt+a is behind tkt" in behind.stderr
+    assert refreshed
+    assert subjects(repo, "::default@- ~ root()") == [
+        "kata: complete later, tkt",
+        "feat: a",
+        "kata: claim later, tkt",
+        "kata: claim tkt",
+        "tickets: add tkt, later",
+        "base",
+    ]
+    assert sorted(path.name for path in (repo / "docs/tickets/done").iterdir()) == [
+        "later.md",
+        "tkt.md",
+    ]

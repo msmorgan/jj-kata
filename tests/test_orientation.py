@@ -183,6 +183,24 @@ def test_a_workspace_on_a_declared_line_is_told_to_stay_on_that_line(
     assert "default line" not in text
 
 
+@pytest.mark.parametrize(
+    ("shard", "parent"),
+    [("ticket+part", "ticket"), ("ticket+part+sub", "ticket+part")],
+)
+def test_a_shard_is_told_to_stay_on_its_parents_line(
+    tmp_path: Path, shard: str, parent: str
+) -> None:
+    repo = init_repo(tmp_path)
+    for name in ("ticket", "ticket+part", "ticket+part+sub"):
+        jj(repo, "workspace", "add", str(tmp_path / name))
+
+    text = render(orient(tmp_path / shard))
+
+    assert text.startswith(f"jj-kata: {shard} (feature workspace)")
+    assert f"keep its ancestry on the {parent} line" in text
+    assert "default line" not in text
+
+
 def test_a_declared_line_is_not_oriented_as_a_feature(tmp_path: Path) -> None:
     """Kata never refreshes, integrates, or drops a declared line, so a session
     inside one must not be told that it may be asked to."""
