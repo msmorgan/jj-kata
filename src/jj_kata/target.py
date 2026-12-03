@@ -44,6 +44,11 @@ class TargetLine:
         """
         return f"{self.tip} & fork_point({self.tip})"
 
+    def stack(self, workspace: str) -> str:
+        """Every change of ``workspace`` that the line lacks, the workspace's
+        open change included."""
+        return f"{self.working_copy}..{workspace}@"
+
 
 def target_of(workspace: str) -> TargetLine:
     """Return the target line of the workspace with this name.

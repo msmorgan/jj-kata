@@ -1324,23 +1324,29 @@ class Lifecycle:
         )
 
     def _refresh_detach(self, name: str) -> bool:
-        self.require_linear(target_of(name))
+        line = target_of(name)
+        self.require_linear(line)
         ws_dir = self.workspace_root(name)
-        revset = f"default@..{name}@"
+        revset = line.stack(name)
         if not self._changes(revset, cwd=ws_dir):
             return False
         roots = self._changes(f"roots({revset})", cwd=ws_dir)
-        if self._parents_match(roots, "default@-", ws_dir):
+        if self._parents_match(roots, line.tip, ws_dir):
             return False
         self._require_unchanged_descendant_banks(revset)
-        self._rewrite("rebase", "-r", revset, "-d", "default@-", cwd=ws_dir)
+        self._rewrite("rebase", "-r", revset, "-d", line.tip, cwd=ws_dir)
         conflicted = self._conflicts(revset, ws_dir)
         if conflicted:
-            self._conflict_stop(f"{name} now conflicts with the default tip", ws_dir)
+            self._conflict_stop(
+                f"{name} now conflicts with the {line.workspace} tip", ws_dir
+            )
         return True
 
     def _refresh_reorder(self, name: str) -> bool:
         self.require_linear(target_of(name))
+        # Reordering moves a shared anchor along the default line. Shared
+        # visibility is deprecated and a claim never targets another line, so
+        # the rest of this names `default` itself instead of the target.
         ws_dir = self.workspace_root(name)
         if not self.bookmark_exists(name):
             raise KataError(f"{name!r} has no shared claim anchor", 2)
@@ -1386,7 +1392,7 @@ class Lifecycle:
         # current can still carry one from an earlier rewrite, even under a
         # clean tip, and must not report a successful refresh.
         ws_dir = self.workspace_root(name)
-        if self._conflicts(f"default@..{name}@", ws_dir):
+        if self._conflicts(target_of(name).stack(name), ws_dir):
             self._conflict_stop(f"{name} has unresolved conflicts", ws_dir)
         return changed
 
