@@ -28,7 +28,7 @@ integration, and retirement.
 New workspaces fork from `default@-`, so a coordinator change still in flight
 never reaches a feature. `start` and `claim` report on stderr what `default@`
 was holding when they forked below it; the work is deliberately absent, and an
-`@` left described on the coordinator line is the usual way a feature ends up
+`@` left described on the default line is the usual way a feature ends up
 without content it was expected to have. A repository whose only change is
 `default@` has nothing to fork from at all, and both commands refuse rather
 than hand back an empty tree: run `jj new` on the initial commit before the
@@ -90,9 +90,10 @@ configured item driver instead:
 Refresh preflights the feature topology before rebasing. A single-workspace
 refresh reports either `refreshed NAME` or `refresh of NAME was a no-op`;
 `--all` reports changed and already-current counts. Preserve prior results for
-behavior untouched by changes incorporated from `default`; rerun only checks
-whose behavior those changes could affect under the repository's normal
-verification policy.
+behavior untouched by changes incorporated from the workspace's target, which
+is `default` unless [another line](#target-lines) was named at `start`; rerun
+only checks whose behavior those changes could affect under the repository's
+normal verification policy.
 
 Before graph rewrites, Kata snapshots every live workspace. Immediately before
 the first rebase that could rewrite a banked workspace's branch, it snapshots
@@ -118,19 +119,83 @@ current work so the workspace has an empty, undescribed `@`, then run
 beneath that archive and leaves the workspace's empty `@` directly on the
 original claim, retaining active ownership without the archived implementation.
 For feature-local claims and ad-hoc workspaces, it instead starts the workspace
-at a fresh empty child of `fork_point(@ | default@)`; the local claim is part of
-the archived stack and is intentionally backed out too. Archive refuses an
-existing archive bookmark rather than choosing a new name.
+at a fresh empty child of its fork point with its target, which is
+`fork_point(@ | default@)` for a workspace on `default`; the local claim is
+part of the archived stack and is intentionally backed out too. Archive refuses
+an existing archive bookmark rather than choosing a new name.
 
 Integration accepts only an empty, undescribed feature working copy. It folds
-the feature's deliberately closed changes immediately before `default@`, then
-parks the feature workspace on the integrated tip. `drop` retires it. Plain
+the feature's deliberately closed changes immediately before its target's `@`,
+which is `default@` for a workspace on `default`, then parks the feature
+workspace on the integrated tip. `drop` retires it. Plain
 drop refuses unintegrated work; `--force` explicitly discards it, and
 `--return-items` asks the item driver to return claimed markers while preserving
 their edits. Return refuses if `default` changed any governed item path after
 the claim, and it keeps the source workspace until the return is committed.
 There is deliberately no bulk `drop --integrated`: a fresh empty workspace and
 an integrated empty workspace have no unambiguous visible distinction.
+
+## Target lines
+
+Every workspace has one target: the line it forks from, refreshes onto, and
+integrates into. The target is `default` unless the workspace is started on
+another line the repository keeps, such as a published site or a release line.
+
+Such a line is a workspace that you create with jj and declare in `kata.toml`:
+
+```bash
+jj workspace add --name site ../myproj-site -r gh-pages
+```
+
+```toml
+lines = ["site"]
+```
+
+Start work on it from `default`:
+
+```bash
+/PLUGIN/scripts/kata start fix-typo --onto site
+```
+
+Kata creates the workspace `site+fix-typo` at `site@-`, in the directory of
+the same name under the workspace base, runs the provision hook, and reports
+what `site@` was holding, as it does for `default@`. `--onto` accepts
+`default` or a declared line, and `NAME` itself never contains `+`.
+
+The name records the target, so no later command takes a flag. `refresh`,
+`integrate`, `archive`, and `drop` of `site+fix-typo` do against `site` what
+they do against `default` for other workspaces: refresh rebases onto `site@-`,
+and integration inserts the closed changes directly below `site@` and updates
+the line's working copy. Integrating into a line rewrites only the integrated
+workspace and the line's `@`. `refresh --all` refreshes each workspace against
+its own target.
+
+`default` stays the coordinator whatever the target. The configuration lives
+there, `start` and `drop` run there, and `refresh` and `integrate` of a
+workspace on `site` run there or inside that workspace.
+
+A declared line is never a feature. Kata does not create, refresh, integrate,
+archive, or drop it: a command that names it exits 2, and `refresh --all`
+passes over it. Moving its bookmark and pushing it stay with you, as moving
+`main` does. Declaring a line needs no workspace, because workspaces are local
+and a fresh clone carries the declaration without them. Using one does:
+`start --onto LINE` and every command on a `LINE+NAME` workspace exit 2 until
+a workspace named `LINE` exists. A `lines` entry that is `default`, or is not a
+single name of letters, digits, `.`, `_`, and `-`, is a configuration error.
+
+Claims stay on the default line. A release line carries its own copy of the
+board, so a claim there would fork ticket state. `claim` therefore refuses
+`--onto`, `--into` a `LINE+NAME` workspace, and running inside one. A
+workspace on a declared line owns no items, the item driver is never asked
+about it, and ticket files in its tree are ordinary files to `refresh` and
+`integrate`.
+
+The name carries the target because nothing else records it as well. The graph
+cannot tell a workspace's target from a sibling that forked from the same
+commit, a bookmark would export to Git and need moving on every refresh, and a
+flag on every command would be easy to get wrong. `+` cannot occur in a `NAME`,
+so `TARGET+NAME` reads one way, and jj accepts it unquoted in revsets such as
+`site+fix-typo@`.
 
 ## Visibility
 
@@ -193,11 +258,12 @@ A WIP ticket belongs to the workspace that claimed it. Other agents may read
 it, but must keep edits, notes, and status changes within their own claimed
 tickets. The bundled Kanban driver refuses `refresh` and `integrate`
 with exit 2 when the feature changes unowned WIP tickets, listing the offending
-paths before any rebase or completion transition. `refresh --all` validates all
-targets first. Validation includes each unintegrated change, so an edit followed
-by a revert must be removed from the earlier changes before retrying. This
-guard uses the configured board root, WIP column, and file patterns; external
-item drivers retain their existing protocol without Kanban-specific validation.
+paths before any rebase or completion transition. `refresh --all` validates
+every workspace first. Validation includes each unintegrated change, so an edit
+followed by a revert must be removed from the earlier changes before retrying.
+This guard uses the configured board root, WIP column, and file patterns;
+external item drivers retain their existing protocol without Kanban-specific
+validation.
 
 Visibility applies only when starting a workspace through `claim`. Bare
 `start` always creates an ordinary bookmark-free feature workspace, and the
@@ -283,10 +349,12 @@ Inspection is grouped under one subcommand:
 
 `wip` is a repository-wide claim view. Shared claims are reported from the
 ticket moves recorded in their visible claim anchors. Feature-local claims are
-reported when a ticket is in WIP or done at a live workspace tip but is not in
-either state at `default@`. Each normal output line names the workspace that
-owns the view, for example `ticket-a (wip) [ticket-a]`. The command reads
-snapshotted jj revisions without snapshotting any working copy.
+reported when a ticket is in WIP or done at the tip of a live workspace that
+targets `default` but is not in either state at `default@`. A declared line and
+the workspaces on it own nothing and are never listed. Each normal output line
+names the workspace that owns the view, for example
+`ticket-a (wip) [ticket-a]`. The command reads snapshotted jj revisions without
+snapshotting any working copy.
 
 `ready` and `blocked` list only what can still be claimed. In a repository
 with an item driver they ask what `claim` asks, the driver's `owned`
@@ -325,6 +393,9 @@ in one repository, because Kata refuses that ambiguity. The clean break still
 intentionally refuses a legacy
 `jjworkflow.toml`; migrate the wanted settings, then remove the legacy file
 before running lifecycle commands.
+
+`lines` declares the persistent lines other than `default` that workspaces can
+be started on; see [Target lines](#target-lines).
 
 Kata-authored descriptions are templates with `{workspace}` and `{items}`
 fields. Configure any or all of them under `[messages]`:
@@ -375,8 +446,10 @@ jj-kata: alpha (feature workspace) | items: kanban | live: default, alpha
 The line is followed by an instruction to load the `kata` skill and the
 invariant for that position. In `default`: coordinate here, and work only in a
 workspace you were assigned or one you start or claim. In a feature workspace:
-work and close only this feature, and refresh, integrate, or drop it only when
-asked.
+work and close only this feature, keep its ancestry on its target line, which
+the guidance names, and refresh, integrate, or drop it only when asked. In a
+declared line: leave its content alone unless instructed, and do the line's
+work in a workspace started with `--onto`.
 
 A repository without `kata.toml` or `jjkata.toml` in its default workspace is
 not a Kata repository, and the hook stays completely silent; so does a config

@@ -9,6 +9,15 @@ workspace_dir = ".workspaces"
 # serialize its own writes to shared state such as the default workspace.
 # provision_hook = "scripts/provision-workspace"
 
+# Persistent lines other than default, such as a published site or a release
+# line, each named by the workspace that carries it. Create that workspace
+# yourself with `jj workspace add --name site PATH -r REVISION`.
+# `kata start NAME --onto site` then starts the workspace site+NAME on the
+# line, and refresh, integrate, archive, and drop of site+NAME act against it.
+# Kata never refreshes, integrates, archives, or drops the line itself, and
+# claims stay on the default line. Unset by default.
+# lines = ["site"]
+
 # Descriptions for commits Kata creates. Available fields are {workspace} and
 # {items}; {items} is a comma-separated list and is empty for start.
 [messages]
