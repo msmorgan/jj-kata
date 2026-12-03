@@ -18,11 +18,10 @@ from .divergence import DivergenceGuard, DivergenceStop
 from .errors import KataError
 from .items import ItemDriver, Transition, load_driver
 from .jj import Jj, Result
-from .target import TargetLine, target_of
+from .target import TargetLine, is_name, target_of
 
 EXPECTED_STOP = 69
 LOCK_TIMEOUT = 75
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 DEFAULT_MESSAGES = {
     "start": "kata: start {workspace}",
     "claim": "kata: claim {items}",
@@ -157,7 +156,7 @@ class Lifecycle:
         return self.current_root == self.default_root
 
     def validate_name(self, name: str) -> None:
-        if name == "default" or not NAME_RE.fullmatch(name):
+        if not is_name(name):
             raise KataError(
                 "workspace names use letters, digits, '.', '_', and '-' and may not "
                 f"be 'default' (got {name!r})",
@@ -940,7 +939,7 @@ class Lifecycle:
             # jj accepts workspace names Kata cannot address. Such a workspace
             # was made outside Kata and cannot integrate through it, so it
             # holds no claim Kata could complete.
-            if name in {"default", excluding} or not NAME_RE.fullmatch(name):
+            if name == excluding or not is_name(name):
                 continue
             for item in self.ownership(name, self.default_root).items:
                 owners.setdefault(item, name)

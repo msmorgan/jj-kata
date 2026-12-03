@@ -10,7 +10,18 @@ target line, so that what a target can be is decided in ``target_of`` alone.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def is_name(name: str) -> bool:
+    """Whether ``name`` can name a workspace Kata acts on.
+
+    jj accepts names this refuses. A workspace with one was made outside Kata.
+    """
+    return name != "default" and _NAME.fullmatch(name) is not None
 
 
 @dataclass(frozen=True)
