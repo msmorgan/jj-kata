@@ -225,6 +225,46 @@ class Lifecycle:
                 2,
             )
 
+    def shards(self, name: str) -> list[str]:
+        """Name the live workspaces built on the feature workspace ``name``:
+        its shards, and theirs in turn.
+
+        The name alone decides, as it does for a target. A workspace that jj
+        added under such a name counts, and so does one whose own parent is
+        gone, because its changes still sit on ``name``'s closed ones.
+        """
+        prefix = name + SEPARATOR
+        return [other for other in self.workspace_names() if other.startswith(prefix)]
+
+    def frozen(self, name: str) -> str | None:
+        """Say that ``name`` is frozen and by which shards, or return None.
+
+        A workspace is frozen while it has shards. They forked from its closed
+        changes and fold back in below its ``@``, so rebasing those changes
+        would rewrite every shard under its writer, and folding them into the
+        target or retiring them would leave the shards built on a line that is
+        no longer there to fold into.
+        """
+        shards = self.shards(name)
+        if not shards:
+            return None
+        return f"{name} is frozen while it has shards ({', '.join(shards)})"
+
+    def unfrozen_line(self, name: str) -> TargetLine:
+        """Return the line that ``name`` targets, for a command that moves or
+        retires ``name``'s closed changes and so cannot act on a frozen one."""
+        line = self.feature_line(name)
+        frozen = self.frozen(name)
+        if frozen:
+            raise KataError(
+                f"{frozen}: refreshing, integrating, archiving, or dropping it "
+                "would rewrite or strand them; integrate each shard with "
+                "`kata integrate SHARD` and retire it with `kata drop SHARD`, or "
+                "discard its work with `kata drop SHARD --force`, then retry",
+                2,
+            )
+        return line
+
     def features(self) -> list[str]:
         """Name the live workspaces that are neither the coordinator nor a
         declared line."""
@@ -1331,7 +1371,7 @@ class Lifecycle:
         if self.on_default:
             raise KataError("'archive' runs from a feature workspace", 2)
         name = self.current_workspace_name()
-        self.feature_line(name)
+        self.unfrozen_line(name)
         ws_dir = self.current_root
         self._require_empty_tip(name, ws_dir, command="archive")
         visibility = self._workspace_visibility(name, ws_dir)
@@ -1536,7 +1576,8 @@ class Lifecycle:
         A workspace Kata cannot address is left to banking, which reports it
         beside the stale ones. One whose name Kata can read but whose target
         it cannot use is reported here and left alone: refreshing it would
-        rebase it onto a line it does not belong to.
+        rebase it onto a line it does not belong to. So is one frozen by its
+        shards, which are refreshed onto it where it stands.
         """
         features: list[str] = []
         for name in self.features():
@@ -1548,6 +1589,10 @@ class Lifecycle:
                 if error.code != 2:
                     raise
                 note(f"leaving {name} untouched: {error}")
+                continue
+            frozen = self.frozen(name)
+            if frozen:
+                note(f"leaving {name} untouched: {frozen}")
                 continue
             features.append(name)
         return features
@@ -1584,7 +1629,7 @@ class Lifecycle:
                 raise KataError(
                     "refresh needs a workspace name on default, or --all", 2
                 )
-            self.feature_line(name)
+            self.unfrozen_line(name)
             self.bank_workspaces()
             try:
                 if name in self.unbankable:
@@ -1605,7 +1650,7 @@ class Lifecycle:
         current = self.current_workspace_name()
         if name and name != current:
             raise KataError("a feature workspace may only refresh itself", 2)
-        self.feature_line(current)
+        self.unfrozen_line(current)
         self.bank_workspaces()
         try:
             if current in self.unbankable:
@@ -1789,7 +1834,7 @@ class Lifecycle:
         if name is None and self.on_default:
             raise KataError("integrate needs a workspace name on default", 2)
         feature = name or self.current_workspace_name()
-        line = self.feature_line(feature)
+        line = self.unfrozen_line(feature)
         self.require_self_or_default(feature)
         ws_dir = self.workspace_root(feature)
         self.require_linear(line)
@@ -2052,7 +2097,7 @@ class Lifecycle:
         self.require_default("drop")
         if not name:
             raise KataError("drop needs a workspace name", 2)
-        self.feature_line(name)
+        self.unfrozen_line(name)
         ws_dir = self.workspace_root(name)
         self._require_not_provisioning(name)
         self.snapshot_one(ws_dir)
