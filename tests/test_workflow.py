@@ -287,6 +287,23 @@ def test_ad_hoc_start_integrate_and_drop(tmp_path: Path) -> None:
     assert "feature-a" not in jj(repo, "workspace", "list").stdout
 
 
+def test_integrate_parks_the_feature_workspace_on_the_integrated_tip(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    workflow(repo, "start", "feature-a")
+    workspace = repo / ".workspaces/feature-a"
+    (workspace / "feature.txt").write_text("hello\n")
+    jj(workspace, "commit", "-m", "feat: add feature")
+
+    workflow(repo, "integrate", "feature-a")
+
+    tip = jj(repo, "log", "--no-graph", "-r", "default@-", "-T", "description")
+    assert tip.stdout.strip() == "feat: add feature"
+    assert commit_ids(repo, "feature-a@-") == commit_ids(repo, "default@-")
+    assert not jj(workspace, "diff", "--name-only").stdout
+
+
 def test_ticket_folders_do_not_implicitly_enable_kanban(tmp_path: Path) -> None:
     repo = init_repo(tmp_path)
     ticket = repo / "docs/tickets/planned/unconfigured.md"
