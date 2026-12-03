@@ -1491,16 +1491,18 @@ class Lifecycle:
         self._require_empty_tip(name, ws_dir, command="integrate")
 
     def _require_unconflicted(self, name: str, ws_dir: Path) -> None:
-        # Folding checks only the resulting default tip, and only after the
-        # rewrite. A conflict already on either line has to stop integration
-        # first: one resolved later in the feature would otherwise land its
-        # conflicted change on the default line and report success.
-        self.snapshot_one(self.default_root)
-        if self._conflicts("default@ | default@-", self.default_root):
+        # Folding checks only the target line's resulting working copy, and
+        # only after the rewrite. A conflict already on either line has to stop
+        # integration first: one resolved later in the feature would otherwise
+        # land its conflicted change on the target line and report success.
+        line = target_of(name)
+        line_root = self._line_root(line)
+        self.snapshot_one(line_root)
+        if self._conflicts(f"{line.working_copy} | {line.tip}", self.default_root):
             self._conflict_stop(
-                "the default line has unresolved conflicts", self.default_root
+                f"the {line.workspace} line has unresolved conflicts", line_root
             )
-        if self._conflicts(f"default@..{name}@", ws_dir):
+        if self._conflicts(line.stack(name), ws_dir):
             self._conflict_stop(f"{name} has unresolved conflicts", ws_dir)
 
     def _complete_feature_items(
@@ -1546,29 +1548,37 @@ class Lifecycle:
             raise
 
     def _place_feature(self, name: str, ws_dir: Path) -> None:
+        # Both rebases move changes that belong to other workspaces, so both
+        # are issued from default_root, the coordinator's directory. Where the
+        # changes go is the target line's business.
+        line = target_of(name)
         wc_id = self._change_id(f"{name}@", cwd=ws_dir)
-        selection = f"default@..{name}@-"
+        selection = line.closed_stack(name)
         if self._changes(selection):
-            self._require_unchanged_descendant_banks(selection, "default@")
+            self._require_unchanged_descendant_banks(selection, line.working_copy)
             self._rewrite(
                 "rebase",
                 "-r",
                 selection,
                 "-A",
-                "default@- & fork_point(default@-)",
+                line.linear_tip,
                 "-B",
-                "default@",
+                line.working_copy,
                 cwd=self.default_root,
             )
-            if self._conflicts("default@", self.default_root):
+            if self._conflicts(line.working_copy, self.default_root):
                 self._conflict_stop(
-                    f"folding {name} into default conflicts with the default line",
-                    self.default_root,
+                    f"folding {name} into {line.workspace} conflicts with the "
+                    f"{line.workspace} line",
+                    self._line_root(line),
                 )
         if self._live(wc_id):
-            self._rewrite("rebase", "-r", wc_id, "-d", "@-", cwd=self.default_root)
+            self._rewrite("rebase", "-r", wc_id, "-d", line.tip, cwd=self.default_root)
 
     def _place_shared(self, name: str, ws_dir: Path) -> tuple[str, bool, str]:
+        # Folding a shared claim moves its anchor, a change on the default
+        # line. Shared visibility is deprecated and a claim never targets
+        # another line, so this names `default` itself instead of the target.
         claim_id = self._change_id(self.bookmark_revset(name))
         claim_empty = self._is_empty(self.bookmark_revset(name))
         wc_id = self._change_id(f"{name}@", cwd=ws_dir)
@@ -1624,13 +1634,16 @@ class Lifecycle:
         self.validate_name(feature)
         self.require_self_or_default(feature)
         ws_dir = self.workspace_root(feature)
-        self.require_linear(target_of(feature))
+        line = target_of(feature)
+        self.require_linear(line)
         self._require_closed(feature, ws_dir)
         self._require_unconflicted(feature, ws_dir)
-        behind = self._changes(f"{feature}@-..default@- & ~empty()")
+        behind = self._changes(line.missing_from(feature))
         if behind:
             raise KataError(
-                f"{feature} is behind default; run kata refresh inside it first", 2
+                f"{feature} is behind {line.workspace}; run kata refresh inside it "
+                "first",
+                2,
             )
         items = self.owned_items(feature, ws_dir) if self.item_driver else ()
         self._validate_item_edits(feature, items)
@@ -1658,6 +1671,9 @@ class Lifecycle:
                 if claim_empty and self._live(claim_id):
                     self._rewrite("abandon", claim_id, cwd=self.default_root)
                 if self._live(wc_id):
+                    # As in _place_shared, the line is `default` itself: this
+                    # `@-` is its tip only because the command runs in the
+                    # default workspace.
                     self._rewrite(
                         "rebase", "-r", wc_id, "-d", "@-", cwd=self.default_root
                     )

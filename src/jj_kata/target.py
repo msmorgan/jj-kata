@@ -49,6 +49,16 @@ class TargetLine:
         open change included."""
         return f"{self.working_copy}..{workspace}@"
 
+    def closed_stack(self, workspace: str) -> str:
+        """The stack without the workspace's open change: what integration
+        inserts into the line."""
+        return f"{self.working_copy}..{workspace}@-"
+
+    def missing_from(self, workspace: str) -> str:
+        """The line's closed, non-empty changes that ``workspace``'s closed
+        changes are not built on."""
+        return f"{workspace}@-..{self.tip} & ~empty()"
+
 
 def target_of(workspace: str) -> TargetLine:
     """Return the target line of the workspace with this name.
