@@ -13,9 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from .boundaries import boundaries_installed
-from .config import CONFIG_NAMES, load_config, section
+from .config import CONFIG_NAMES, declared_lines, load_config, section
 from .errors import KataError
 from .jj import Jj
+from .target import target_of
 
 WORKSPACE_TEMPLATE = 'name ++ "\\t" ++ root ++ "\\n"'
 SKILL_POINTER = (
@@ -32,9 +33,15 @@ COORDINATOR_GUIDANCE = (
 )
 FEATURE_GUIDANCE = (
     "You are inside the `{workspace}` feature workspace. Make changes only for "
-    "`{workspace}` and keep its ancestry on the default line. Divide and close "
+    "`{workspace}` and keep its ancestry on the {line} line. Divide and close "
     "your work as step 2 of the loaded Kata skill directs, then report back; "
     "refresh, integrate, or drop `{workspace}` only when asked."
+)
+LINE_GUIDANCE = (
+    "`{workspace}` is a declared line, which Kata never refreshes, integrates, "
+    "archives, or drops. Unless specifically instructed otherwise, keep "
+    "repository content unchanged here: work for this line belongs in a "
+    "workspace started from `default` with `--onto {workspace}`."
 )
 BOUNDARIES_WARNING = (
     "⚠ This repository has no jj-sensei workspace boundaries, so Kata refuses "
@@ -60,6 +67,7 @@ class Orientation:
     boundaries: bool
     workspace_dir: str
     tracked: tuple[str, ...]
+    lines: tuple[str, ...]
 
 
 def orient(cwd: Path, jj: Jj | None = None) -> Orientation | None:
@@ -92,23 +100,28 @@ def orient(cwd: Path, jj: Jj | None = None) -> Orientation | None:
             ),
             workspace_dir=relative or "",
             tracked=_tracked(jj, default_root, relative),
+            lines=_lines(config),
         )
     except (KataError, OSError, ValueError):
         return None
 
 
 def render(orientation: Orientation) -> str:
-    role = "coordinator" if orientation.on_default else "feature workspace"
-    state = f"jj-kata: {orientation.workspace} ({role}) | items: {orientation.items}"
+    workspace = orientation.workspace
+    if orientation.on_default:
+        role, guidance = "coordinator", COORDINATOR_GUIDANCE
+    elif workspace in orientation.lines:
+        role, guidance = "declared line", LINE_GUIDANCE.format(workspace=workspace)
+    else:
+        role = "feature workspace"
+        guidance = FEATURE_GUIDANCE.format(
+            workspace=workspace, line=target_of(workspace).workspace
+        )
+    state = f"jj-kata: {workspace} ({role}) | items: {orientation.items}"
     # A lone default workspace is what the coordinator line already says; only
     # siblings the agent could collide with are worth the room.
     if len(orientation.workspaces) > 1:
         state += f" | live: {', '.join(orientation.workspaces)}"
-    guidance = (
-        COORDINATOR_GUIDANCE
-        if orientation.on_default
-        else FEATURE_GUIDANCE.format(workspace=orientation.workspace)
-    )
     blocks = [state]
     if not orientation.boundaries:
         blocks.append(BOUNDARIES_WARNING)
@@ -204,6 +217,19 @@ def _config(default_root: Path) -> dict[str, Any] | None:
         return load_config(default_root)
     except KataError:
         return None
+
+
+def _lines(config: dict[str, Any] | None) -> tuple[str, ...]:
+    """Return the declared lines, or none when the declaration cannot be read.
+
+    The lifecycle refuses an illegal declaration on its first command. Here it
+    only decides which guidance a session receives, and saying where the
+    session landed matters more than which.
+    """
+    try:
+        return declared_lines(config or {})
+    except KataError:
+        return ()
 
 
 def _workspace_dir(config: dict[str, Any] | None, default_root: Path) -> str | None:

@@ -9,6 +9,7 @@ import pytest
 from jj_kata.orientation import (
     COORDINATOR_GUIDANCE,
     FEATURE_GUIDANCE,
+    LINE_GUIDANCE,
     orient,
     render,
 )
@@ -163,7 +164,49 @@ def test_each_workspace_kind_receives_its_own_guidance(tmp_path: Path) -> None:
     feature = render(orient(tmp_path / "alpha"))
 
     assert guidance(coordinator) == COORDINATOR_GUIDANCE
-    assert guidance(feature) == FEATURE_GUIDANCE.format(workspace="alpha")
+    assert guidance(feature) == FEATURE_GUIDANCE.format(
+        workspace="alpha", line="default"
+    )
+
+
+def test_a_workspace_on_a_declared_line_is_told_to_stay_on_that_line(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path, config='lines = ["site"]\n')
+    jj(repo, "workspace", "add", "--name", "site", str(tmp_path / "site"))
+    jj(repo, "workspace", "add", str(tmp_path / "site+fix"))
+
+    text = render(orient(tmp_path / "site+fix"))
+
+    assert text.startswith("jj-kata: site+fix (feature workspace)")
+    assert "keep its ancestry on the site line" in text
+    assert "default line" not in text
+
+
+def test_a_declared_line_is_not_oriented_as_a_feature(tmp_path: Path) -> None:
+    """Kata never refreshes, integrates, or drops a declared line, so a session
+    inside one must not be told that it may be asked to."""
+    repo = init_repo(tmp_path, config='lines = ["site"]\n')
+    jj(repo, "workspace", "add", "--name", "site", str(tmp_path / "site"))
+
+    text = render(orient(tmp_path / "site"))
+
+    assert text.startswith("jj-kata: site (declared line)")
+    assert guidance(text) == LINE_GUIDANCE.format(workspace="site")
+    assert "feature workspace" not in text
+
+
+def test_an_illegal_lines_declaration_does_not_silence_orientation(
+    tmp_path: Path,
+) -> None:
+    """The lifecycle reports the configuration error on its first command.
+    Orientation still has to say where the session landed."""
+    repo = init_repo(tmp_path, config='lines = ["default"]\n')
+    jj(repo, "workspace", "add", str(tmp_path / "alpha"))
+
+    text = render(orient(tmp_path / "alpha"))
+
+    assert text.startswith("jj-kata: alpha (feature workspace)")
 
 
 def test_a_workspace_outside_the_repository_tree_still_finds_its_default(
