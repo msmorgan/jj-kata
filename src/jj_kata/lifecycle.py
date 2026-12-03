@@ -832,9 +832,6 @@ class Lifecycle:
     def _filesets(paths: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(f"root-file:{json.dumps(path)}" for path in paths)
 
-    def _feature_base(self, name: str) -> str:
-        return f"fork_point(default@ | {name}@)"
-
     def _shared_anchor_context(self, name: str) -> tuple[str, str] | None:
         if not self.bookmark_exists(name):
             return None
@@ -844,6 +841,9 @@ class Lifecycle:
             raise KataError(
                 f"bookmark {name!r} is divergent and cannot be a Kata anchor", 2
             )
+        # A shared anchor sits where its workspace leaves the default line.
+        # Shared visibility is deprecated and a claim never targets another
+        # line, so this names `default` itself instead of the target.
         at_fork = self._changes(f"{revision} & fork_point(default@ | {name}@)")
         if at_fork != targets:
             return None
@@ -896,7 +896,7 @@ class Lifecycle:
         if visibility == "shared":
             revision = self.bookmark_revset(name)
             return f"({revision})-", revision
-        return self._feature_base(name), f"{name}@"
+        return target_of(name).base(name), f"{name}@"
 
     def _transition(
         self,
@@ -972,7 +972,7 @@ class Lifecycle:
             root=self.workspace_root(name),
             workspace=name,
             owned=self.owned_items(name) if items is None else items,
-            base_revision=self._feature_base(name),
+            base_revision=target_of(name).base(name),
             paths=self._unintegrated_paths(name),
         )
 
@@ -985,7 +985,7 @@ class Lifecycle:
             "log",
             "--no-graph",
             "-r",
-            f"default@..{name}@ ~ empty()",
+            f"{target_of(name).stack(name)} ~ empty()",
             "-T",
             'change_id ++ "\\n"',
             "--ignore-working-copy",
@@ -1014,6 +1014,10 @@ class Lifecycle:
             self._require_unclaimed(requested, into)
         selected_visibility = visibility or self._workspace_visibility(into, ws_dir)
         if selected_visibility == "shared":
+            # A shared claim is written in the default working copy and squashed
+            # into its anchor on the default line. Shared visibility is
+            # deprecated and a claim never targets another line, so this branch
+            # uses the default workspace and its `@` instead of the target's.
             if self._shared_anchor_context(into) is None:
                 raise KataError(f"no shared claim anchor named {into!r}", 2)
             self.bank_workspaces()
@@ -1211,7 +1215,7 @@ class Lifecycle:
         base = (
             self.bookmark_revset(name)
             if visibility == "shared"
-            else self._feature_base(name)
+            else target_of(name).base(name)
         )
         stack = f"{base}..{archive_tip}"
         if not self._changes(f"({stack}) ~ empty()", cwd=ws_dir):
@@ -1692,7 +1696,7 @@ class Lifecycle:
         note(f"integrated {feature}; retire it with kata drop {feature}")
 
     def _unintegrated_changes(self, name: str) -> list[str]:
-        return self._changes(f"(default@..{name}@) ~ empty()")
+        return self._changes(f"({target_of(name).stack(name)}) ~ empty()")
 
     def _unintegrated_paths(self, name: str) -> set[str]:
         paths: set[str] = set()
@@ -1734,7 +1738,7 @@ class Lifecycle:
             if visibility == "shared" and self.bookmark_exists(name)
             else ""
         )
-        stack = self._changes(f"default@..{name}@")
+        stack = self._changes(target_of(name).stack(name))
         self.jj.run("workspace", "forget", name, cwd=self.default_root)
         if claim_id:
             self.jj.run("bookmark", "forget", name, cwd=self.default_root)
@@ -1837,6 +1841,10 @@ class Lifecycle:
                 path.write_bytes(content)
 
     def _default_paths_changed(self, revision: str, paths: tuple[str, ...]) -> bool:
+        # This and _apply_paths serve only the return of claimed items. A claim
+        # is never made against a line other than default, so a return compares
+        # with `default@` and lands in the default working copy by name instead
+        # of through the workspace's target.
         if not paths:
             return False
         return bool(
@@ -1898,13 +1906,15 @@ class Lifecycle:
         returned_items: tuple[str, ...] = ()
         ownership: Transition | None = None
         if return_items:
+            # A return compares with `default` and lands there by name, not
+            # through the workspace's target; see _default_paths_changed.
             if self.item_driver is None:
                 raise KataError("this workspace has no configured item driver", 2)
             ownership = self.ownership(name, ws_dir)
             returned_items = ownership.items
             if not returned_items:
                 raise KataError(f"{name!r} owns no work items", 2)
-            if self._conflicts(f"default@..{name}@", ws_dir):
+            if self._conflicts(target_of(name).stack(name), ws_dir):
                 self._conflict_stop(
                     f"{name} has unresolved conflicts and cannot return items",
                     ws_dir,

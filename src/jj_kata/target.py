@@ -54,6 +54,11 @@ class TargetLine:
         inserts into the line."""
         return f"{self.working_copy}..{workspace}@-"
 
+    def base(self, workspace: str) -> str:
+        """The newest change ``workspace`` shares with the line: what the item
+        driver measures the workspace's claims from."""
+        return f"fork_point({self.working_copy} | {workspace}@)"
+
     def missing_from(self, workspace: str) -> str:
         """The line's closed, non-empty changes that ``workspace``'s closed
         changes are not built on."""
