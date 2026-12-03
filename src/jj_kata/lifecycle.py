@@ -1378,15 +1378,15 @@ class Lifecycle:
             self.require_default("refresh --all")
             if name:
                 raise KataError("refresh --all takes no workspace name", 2)
-            targets = [item for item in self.workspace_names() if item != "default"]
+            features = [item for item in self.workspace_names() if item != "default"]
             self.bank_workspaces()
-            targets = [target for target in targets if target not in self.unbankable]
+            features = [item for item in features if item not in self.unbankable]
             changed = 0
             try:
-                for target in targets:
-                    self._validate_item_edits(target)
-                for target in targets:
-                    changed += self._refresh_workspace(target)
+                for feature in features:
+                    self._validate_item_edits(feature)
+                for feature in features:
+                    changed += self._refresh_workspace(feature)
             except DivergenceStop:
                 raise
             except KataError:
@@ -1395,7 +1395,7 @@ class Lifecycle:
             self._divergence_guard()
             note(
                 f"refreshed {changed} workspace(s); "
-                f"{len(targets) - changed} already current"
+                f"{len(features) - changed} already current"
             )
             return
 
@@ -1481,7 +1481,7 @@ class Lifecycle:
 
     def _complete_feature_items(
         self,
-        target: str,
+        name: str,
         ws_dir: Path,
         items: tuple[str, ...],
         *,
@@ -1491,7 +1491,7 @@ class Lifecycle:
             return
         transition = self._transition(
             "complete",
-            target,
+            name,
             root=ws_dir,
             requested=items,
             visibility=visibility,
@@ -1502,7 +1502,7 @@ class Lifecycle:
             self._rewrite(
                 "commit",
                 "-m",
-                self.message("complete", target, items),
+                self.message("complete", name, items),
                 "--",
                 *self._filesets(transition.paths),
                 cwd=ws_dir,
@@ -1513,7 +1513,7 @@ class Lifecycle:
             self._rewrite(
                 "restore",
                 "--from",
-                f"{target}@",
+                f"{name}@",
                 "--",
                 *self._filesets(transition.paths),
                 cwd=ws_dir,
@@ -1521,9 +1521,9 @@ class Lifecycle:
             )
             raise
 
-    def _place_feature(self, target: str, ws_dir: Path) -> None:
-        wc_id = self._change_id(f"{target}@", cwd=ws_dir)
-        selection = f"default@..{target}@-"
+    def _place_feature(self, name: str, ws_dir: Path) -> None:
+        wc_id = self._change_id(f"{name}@", cwd=ws_dir)
+        selection = f"default@..{name}@-"
         if self._changes(selection):
             self._require_unchanged_descendant_banks(selection, "default@")
             self._rewrite(
@@ -1538,22 +1538,22 @@ class Lifecycle:
             )
             if self._conflicts("default@", self.default_root):
                 self._conflict_stop(
-                    f"folding {target} into default conflicts with the default line",
+                    f"folding {name} into default conflicts with the default line",
                     self.default_root,
                 )
         if self._live(wc_id):
             self._rewrite("rebase", "-r", wc_id, "-d", "@-", cwd=self.default_root)
 
-    def _place_shared(self, target: str, ws_dir: Path) -> tuple[str, bool, str]:
-        claim_id = self._change_id(self.bookmark_revset(target))
-        claim_empty = self._is_empty(self.bookmark_revset(target))
-        wc_id = self._change_id(f"{target}@", cwd=ws_dir)
-        self._refresh_detach(target)
+    def _place_shared(self, name: str, ws_dir: Path) -> tuple[str, bool, str]:
+        claim_id = self._change_id(self.bookmark_revset(name))
+        claim_empty = self._is_empty(self.bookmark_revset(name))
+        wc_id = self._change_id(f"{name}@", cwd=ws_dir)
+        self._refresh_detach(name)
         fork_parent = self.jj.run(
             "log",
             "--no-graph",
             "-r",
-            f"fork_point(default@..{target}@)-",
+            f"fork_point(default@..{name}@)-",
             "-T",
             "change_id",
             "--ignore-working-copy",
@@ -1565,16 +1565,16 @@ class Lifecycle:
             self._rewrite(
                 "rebase",
                 "-r",
-                self.bookmark_revset(target),
+                self.bookmark_revset(name),
                 "-A",
-                f"fork_point(default@..{target}@)-",
+                f"fork_point(default@..{name}@)-",
                 cwd=self.default_root,
             )
-            if self._conflicts(f"{self.bookmark_revset(target)}::", self.default_root):
+            if self._conflicts(f"{self.bookmark_revset(name)}::", self.default_root):
                 self._conflict_stop(
-                    f"re-joining {target}'s claim conflicts with default", ws_dir
+                    f"re-joining {name}'s claim conflicts with default", ws_dir
                 )
-        selection = f"{self.bookmark_revset(target)} | default@..{target}@-"
+        selection = f"{self.bookmark_revset(name)} | default@..{name}@-"
         self._require_unchanged_descendant_banks(selection, "default@")
         self._rewrite(
             "rebase",
@@ -1588,7 +1588,7 @@ class Lifecycle:
         )
         if self._conflicts("default@", self.default_root):
             self._conflict_stop(
-                f"folding {target} into default conflicts", self.default_root
+                f"folding {name} into default conflicts", self.default_root
             )
         return claim_id, claim_empty, wc_id
 
@@ -1596,20 +1596,20 @@ class Lifecycle:
         self._divergence_guard()
         if name is None and self.on_default:
             raise KataError("integrate needs a workspace name on default", 2)
-        target = name or self.current_workspace_name()
-        self.validate_name(target)
-        self.require_self_or_default(target)
-        ws_dir = self.workspace_root(target)
+        feature = name or self.current_workspace_name()
+        self.validate_name(feature)
+        self.require_self_or_default(feature)
+        ws_dir = self.workspace_root(feature)
         self.require_linear_default()
-        self._require_closed(target, ws_dir)
-        self._require_unconflicted(target, ws_dir)
-        behind = self._changes(f"{target}@-..default@- & ~empty()")
+        self._require_closed(feature, ws_dir)
+        self._require_unconflicted(feature, ws_dir)
+        behind = self._changes(f"{feature}@-..default@- & ~empty()")
         if behind:
             raise KataError(
-                f"{target} is behind default; run kata refresh inside it first", 2
+                f"{feature} is behind default; run kata refresh inside it first", 2
             )
-        items = self.owned_items(target, ws_dir) if self.item_driver else ()
-        self._validate_item_edits(target, items)
+        items = self.owned_items(feature, ws_dir) if self.item_driver else ()
+        self._validate_item_edits(feature, items)
         # A bookmark named after the workspace is positive evidence of a claim
         # anchor. Deriving no items from one means Kata could not read the claim
         # — usually its marker commit has drifted below the fork point — and the
@@ -1617,20 +1617,20 @@ class Lifecycle:
         # board. A workspace with no such bookmark is indistinguishable from a
         # bare start that owns nothing by design, so it stays quiet.
         unread_claim = (
-            bool(self.item_driver) and not items and self.bookmark_exists(target)
+            bool(self.item_driver) and not items and self.bookmark_exists(feature)
         )
-        visibility = self._workspace_visibility(target, ws_dir)
+        visibility = self._workspace_visibility(feature, ws_dir)
         try:
-            self._complete_feature_items(target, ws_dir, items, visibility=visibility)
+            self._complete_feature_items(feature, ws_dir, items, visibility=visibility)
 
             if visibility == "feature":
                 self.bank_workspaces()
-                self._refresh_detach(target)
-                self._place_feature(target, ws_dir)
+                self._refresh_detach(feature)
+                self._place_feature(feature, ws_dir)
             else:
                 self.bank_workspaces()
-                claim_id, claim_empty, wc_id = self._place_shared(target, ws_dir)
-                self.jj.run("bookmark", "forget", target, cwd=self.default_root)
+                claim_id, claim_empty, wc_id = self._place_shared(feature, ws_dir)
+                self.jj.run("bookmark", "forget", feature, cwd=self.default_root)
                 if claim_empty and self._live(claim_id):
                     self._rewrite("abandon", claim_id, cwd=self.default_root)
                 if self._live(wc_id):
@@ -1645,11 +1645,11 @@ class Lifecycle:
         self._divergence_guard()
         if unread_claim:
             note(
-                f"{target} has a claim anchor Kata could not read, so no item "
+                f"{feature} has a claim anchor Kata could not read, so no item "
                 "transition ran and the board is unchanged; check the item's "
                 "column by hand"
             )
-        note(f"integrated {target}; retire it with kata drop {target}")
+        note(f"integrated {feature}; retire it with kata drop {feature}")
 
     def _unintegrated_changes(self, name: str) -> list[str]:
         return self._changes(f"(default@..{name}@) ~ empty()")
