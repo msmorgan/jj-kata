@@ -24,8 +24,11 @@ from `default`. This applies when only one agent is active too: the feature
 workspace is the unit of coordination and recovery.
 
 Inside a feature workspace, change only that feature and keep its ancestry on
-the default line rather than another live feature. Bring deliberately closed
-work back through Kata's refresh and integration lifecycle.
+its **target** rather than another live feature. The target is the line the
+workspace forks from, refreshes onto, and integrates into, and the workspace's
+name records it: `LINE+NAME` targets the declared line `LINE`, and a name with
+no `+` targets `default`. Bring deliberately closed work back through Kata's
+refresh and integration lifecycle.
 
 **A workspace has one writer at a time.** Sessions in one workspace share its
 working copy, so every jj command any of them runs snapshots the others'
@@ -45,8 +48,9 @@ earlier change. Leave the owning workspace and claim untouched.
 **Use change IDs or freshly evaluated revsets across lifecycle commands.**
 A refresh or integration anywhere in the repository can hide saved commit IDs.
 For a baseline at your stack's base, evaluate
-`jj --no-pager new 'heads(::@ & ::default@)'` when needed, or use its change ID;
-never reuse a saved commit hash.
+`jj --no-pager new 'heads(::@ & ::default@)'` when needed, naming the target
+in place of `default` in a `LINE+NAME` workspace, or use its change ID; never
+reuse a saved commit hash.
 
 ## Launcher
 
@@ -82,6 +86,7 @@ configured. Choose `claim` for repository-defined work:
 
 ```bash
 /PLUGIN/scripts/kata start NAME
+/PLUGIN/scripts/kata start NAME --onto LINE
 /PLUGIN/scripts/kata claim ITEM
 /PLUGIN/scripts/kata claim ITEM... --name NAME
 /PLUGIN/scripts/kata claim HOST_NAME --or-start
@@ -91,6 +96,14 @@ On success, a newly created workspace path is printed to stdout. Use that exact
 path as the working directory for every subsequent tool call. This step is
 complete only when commands are running from the named feature workspace, not
 from `default`.
+
+Pass `--onto LINE` when the work belongs on a line the repository declares
+other than `default`, such as a published site or a release line. Kata names
+the workspace `LINE+NAME`; give that full name wherever a later command takes
+NAME. Claims stay on the default line, so `claim` takes no `--onto` and a
+`LINE+NAME` workspace owns no items. The line's own workspace belongs to the
+user, and Kata refuses to refresh, integrate, archive, or drop it.
+[Configuration](references/configuration.md#lines) covers declaring a line.
 
 To assign the workspace to a worker instead, stay in `default` and brief the
 worker with three things: the workspace path, the instruction to load `kata`,
@@ -153,8 +166,8 @@ which checks passed.
 ### 3. Refresh before review or integration
 
 Run refresh unconditionally immediately before final review or integration; an
-already-current no-op is successful and removes the need to infer whether
-`default` moved:
+already-current no-op is successful and removes the need to infer whether the
+target moved:
 
 ```bash
 # From the feature workspace
@@ -165,9 +178,9 @@ already-current no-op is successful and removes the need to infer whether
 ```
 
 After a changed refresh, preserve prior results for behavior untouched by the
-changes incorporated from `default`. Rerun only the checks whose behavior those
-changes could affect under the repository's verification policy. This step is
-complete when refresh exits 0 without conflicts.
+changes incorporated from the target. Rerun only the checks whose behavior
+those changes could affect under the repository's verification policy. This
+step is complete when refresh exits 0 without conflicts.
 
 ### 4. Integrate the closed feature
 
@@ -179,9 +192,9 @@ complete when refresh exits 0 without conflicts.
 /PLUGIN/scripts/kata integrate NAME
 ```
 
-Integration folds the deliberately closed feature changes into the default
-line and parks the feature workspace on the integrated tip. This step is
-complete when integration exits 0.
+Integration folds the deliberately closed feature changes into the target and
+parks the feature workspace on the integrated tip. This step is complete when
+integration exits 0.
 
 ### 5. Retire the integrated workspace from `default`
 
@@ -199,7 +212,7 @@ workspace was retired.
 - For bulk refresh, `archive`, forced or item-returning drop, concurrency
   recovery, conflicts, and nonzero exits, read
   [lifecycle recovery and exceptional operations](references/lifecycle-details.md).
-- When configuring Kata, visibility, provisioning, or host hooks, read
-  [configuration](references/configuration.md).
+- When configuring Kata, declared lines, visibility, provisioning, or host
+  hooks, read [configuration](references/configuration.md).
 - When implementing or debugging a repository item driver, read
   [the item-driver protocol](references/item-driver.md).

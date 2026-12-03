@@ -24,6 +24,25 @@ already owns a requested item. Kata created and changed nothing. Claim other
 work, or ask the coordinator to arrange a handoff; the named workspace and its
 claim belong to their owner.
 
+## Refused for a line or a target
+
+Each of these exits 2 with nothing changed. Match the message:
+
+- `NAME is a declared line`: the command named a line, or ran inside one. Kata
+  never refreshes, integrates, archives, or drops a line. Do the line's work in
+  a workspace started with `start NAME --onto LINE`.
+- `X, which is neither 'default' nor a declared line`: `--onto X`, or the name
+  of the workspace `X+NAME`, gives a target that `lines` does not declare. For
+  `--onto`, name `default` or a declared line. A workspace named `X+NAME` was
+  not created by Kata under the current configuration: report it to the user
+  and leave it as it is.
+- `no workspace is named LINE`, or `the LINE line's workspace has no directory`:
+  `lines` declares the line, and this clone lacks its workspace or the
+  workspace's directory. Report it to the user, and add the workspace only at
+  a revision they name, as [configuration](configuration.md#lines) shows.
+- `claims stay on the default line`: the claim named `--onto`, or would land in
+  a `LINE+NAME` workspace. Claim into a workspace that targets `default`.
+
 ## Refresh every live feature
 
 From `default`, refresh all eligible feature workspaces in one preflighted
@@ -33,8 +52,11 @@ operation:
 /PLUGIN/scripts/kata refresh --all
 ```
 
-Kata validates every target before refreshing any target. It completes when it
-exits 0 and reports the changed and already-current workspace counts.
+Kata validates every workspace before refreshing any, and refreshes each
+against its own target. It passes over declared lines, and it reports and
+leaves untouched a workspace whose name gives a target that is neither
+`default` nor a declared line. It completes when it exits 0 and reports the
+changed and already-current workspace counts.
 
 ## Concurrent workspace edits
 
@@ -80,7 +102,8 @@ It preserves the closed stack under `archive-WORKSPACE` and backs that attempt
 out of the active workspace. For a shared claim, Kata copies the claim beneath
 the archive and leaves `@` above the original claim so the workspace retains
 ownership. For a feature-local claim or bare workspace, it starts a fresh empty
-`@` at `fork_point(@ | default@)`; the archived stack retains any local claim.
+`@` at the workspace's fork point with its target, `fork_point(@ | default@)`
+for a workspace on `default`; the archived stack retains any local claim.
 
 Archive completes when it exits 0 and reports the archive bookmark. It refuses
 an empty stack, non-claim-rooted shared topology, or an existing archive

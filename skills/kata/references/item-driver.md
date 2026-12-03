@@ -39,6 +39,10 @@ change. stdin is one JSON object:
 `base_revision` and `revision` are jj revsets meaningful in the current
 repository. They may be null for `probe` and `claim`.
 
+Kata runs a driver only for workspaces that target `default`. Claims stay on
+the default line, so a workspace on a declared line (`LINE+NAME`) owns no
+items: no action runs for it, and `default@` is the only line a context names.
+
 Exit zero and print one JSON object:
 
 ```json

@@ -10,6 +10,7 @@ complete starting point. The settings that select Kata's optional branches are:
 ```toml
 workspace_dir = ".workspaces"
 provision_hook = "scripts/provision-workspace" # unset by default
+lines = ["site"] # unset by default
 
 [items]
 driver = "kanban" # or "scripts/items"
@@ -18,6 +19,40 @@ visibility = "feature" # the default; "shared" is deprecated
 
 `[messages]` may override Kata's `start`, `claim`, `complete`, and `return`
 commit-description templates with `{workspace}` and `{items}` fields.
+
+## Lines
+
+`lines` declares each persistent line other than `default`, such as a published
+site or a release line, by the name of the workspace that carries it. Creating
+that workspace, moving the line's bookmark, and pushing it stay with the user,
+as moving `main` does. When the user asks for a line, add its workspace at the
+revision they name and declare the same name:
+
+```bash
+jj --no-pager workspace add --name LINE PATH -r REVISION
+```
+
+`/PLUGIN/scripts/kata start NAME --onto LINE`, run from `default`, then creates
+the workspace `LINE+NAME` at `LINE@-`. Its name is its target from then on:
+`refresh`, `integrate`, `archive`, and `drop` of `LINE+NAME` act against `LINE`
+as they act against `default` for any other workspace, and `refresh --all`
+refreshes each workspace against its own target. `--onto` accepts `default` or
+a declared line, and NAME holds no `+`.
+
+A declared line is never a feature. `refresh --all` passes over it, and every
+lifecycle command that names it, or runs inside it, exits 2.
+
+Claims stay on the default line, because another line carries its own copy of
+the board or none. `claim` exits 2 for `--onto`, for `--into` a `LINE+NAME`
+workspace, and inside one. Such a workspace owns no items, and Kata asks the
+item driver nothing about it: ticket files in its tree are ordinary files.
+
+A `lines` entry is one name of letters, digits, `.`, `_`, and `-`. Any other
+entry, or `default`, is a configuration error that exits 2. Declaring a line
+needs no workspace, so a fresh clone carries the declaration unchanged. Using
+one does: `start --onto LINE` and every command on a `LINE+NAME` workspace exit
+2 until a workspace named `LINE` exists, at a revision that is the user's to
+name.
 
 ## Item visibility and ownership state
 
