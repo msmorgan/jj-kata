@@ -144,7 +144,7 @@ def test_a_snake_case_host_receives_plain_orientation(
 
 def test_claude_session_start_in_a_feature_workspace_names_it(tmp_path: Path) -> None:
     repo = kata_repo(tmp_path)
-    jj(repo, "workspace", "add", str(tmp_path / "alpha"))
+    jj(repo, "workspace", "add", str(tmp_path / "alpha"), "-r", "@-")
 
     result = run_hook(
         {"hook_event_name": "SessionStart", "cwd": str(tmp_path / "alpha")}
@@ -172,7 +172,7 @@ def test_antigravity_working_directory_outranks_the_mounted_workspace(
     where its commands run, so where it differs from the workspace list it is
     the one that says where the session works."""
     repo = kata_repo(tmp_path)
-    jj(repo, "workspace", "add", str(tmp_path / "alpha"))
+    jj(repo, "workspace", "add", str(tmp_path / "alpha"), "-r", "@-")
     payload = antigravity_payload("SessionStart", repo)
     payload["cwd"] = str(tmp_path / "alpha")
 

@@ -137,8 +137,8 @@ def test_default_workspace_orients_as_the_coordinator(tmp_path: Path) -> None:
 
 def test_feature_workspace_names_itself_and_its_siblings(tmp_path: Path) -> None:
     repo = init_repo(tmp_path)
-    jj(repo, "workspace", "add", str(tmp_path / "alpha"))
-    jj(repo, "workspace", "add", str(tmp_path / "beta"))
+    jj(repo, "workspace", "add", str(tmp_path / "alpha"), "-r", "@-")
+    jj(repo, "workspace", "add", str(tmp_path / "beta"), "-r", "@-")
 
     orientation = orient(tmp_path / "beta")
 
@@ -158,7 +158,7 @@ def test_each_workspace_kind_receives_its_own_guidance(tmp_path: Path) -> None:
     """A session in `default` may yet start or claim; a session inside a feature
     workspace already has its workspace and must not be sent after another."""
     repo = init_repo(tmp_path)
-    jj(repo, "workspace", "add", str(tmp_path / "alpha"))
+    jj(repo, "workspace", "add", str(tmp_path / "alpha"), "-r", "@-")
 
     coordinator = render(orient(repo))
     feature = render(orient(tmp_path / "alpha"))
@@ -173,8 +173,8 @@ def test_a_workspace_on_a_declared_line_is_told_to_stay_on_that_line(
     tmp_path: Path,
 ) -> None:
     repo = init_repo(tmp_path, config='lines = ["site"]\n')
-    jj(repo, "workspace", "add", "--name", "site", str(tmp_path / "site"))
-    jj(repo, "workspace", "add", str(tmp_path / "site+fix"))
+    jj(repo, "workspace", "add", "--name", "site", str(tmp_path / "site"), "-r", "@-")
+    jj(repo, "workspace", "add", str(tmp_path / "site+fix"), "-r", "@-")
 
     text = render(orient(tmp_path / "site+fix"))
 
@@ -192,7 +192,7 @@ def test_a_shard_is_told_to_stay_on_its_parents_line(
 ) -> None:
     repo = init_repo(tmp_path)
     for name in ("ticket", "ticket+part", "ticket+part+sub"):
-        jj(repo, "workspace", "add", str(tmp_path / name))
+        jj(repo, "workspace", "add", str(tmp_path / name), "-r", "@-")
 
     text = render(orient(tmp_path / shard))
 
@@ -205,7 +205,7 @@ def test_a_declared_line_is_not_oriented_as_a_feature(tmp_path: Path) -> None:
     """Kata never refreshes, integrates, or drops a declared line, so a session
     inside one must not be told that it may be asked to."""
     repo = init_repo(tmp_path, config='lines = ["site"]\n')
-    jj(repo, "workspace", "add", "--name", "site", str(tmp_path / "site"))
+    jj(repo, "workspace", "add", "--name", "site", str(tmp_path / "site"), "-r", "@-")
 
     text = render(orient(tmp_path / "site"))
 
@@ -220,7 +220,7 @@ def test_an_illegal_lines_declaration_does_not_silence_orientation(
     """The lifecycle reports the configuration error on its first command.
     Orientation still has to say where the session landed."""
     repo = init_repo(tmp_path, config='lines = ["default"]\n')
-    jj(repo, "workspace", "add", str(tmp_path / "alpha"))
+    jj(repo, "workspace", "add", str(tmp_path / "alpha"), "-r", "@-")
 
     text = render(orient(tmp_path / "alpha"))
 
@@ -236,7 +236,7 @@ def test_a_workspace_outside_the_repository_tree_still_finds_its_default(
     repo = init_repo(tmp_path / "nested" / "deeper")
     elsewhere = tmp_path / "far" / "away" / "gamma"
     elsewhere.parent.mkdir(parents=True)
-    jj(repo, "workspace", "add", str(elsewhere))
+    jj(repo, "workspace", "add", str(elsewhere), "-r", "@-")
 
     orientation = orient(elsewhere)
 
