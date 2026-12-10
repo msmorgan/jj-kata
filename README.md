@@ -34,6 +34,15 @@ without content it was expected to have. A repository whose only change is
 than hand back an empty tree: run `jj new` on the initial commit before the
 first one.
 
+Kata passes the fork point to `jj workspace add` itself, so it is the same on
+every supported jj. That matters from jj 0.48 on, where `jj workspace add`
+without `-r` forks from the closest immutable ancestor of `@`
+(`heads(::@ & immutable())`, or `revsets.workspace-add` when it is set) and no
+longer from `@-`. Run from `default`, that is usually trunk, or the empty root
+commit in a repository where nothing is immutable yet. A workspace you add with
+jj yourself, such as a [declared line](#target-lines), needs `-r REVISION` for
+the same reason.
+
 There is no cross-host plugin dependency mechanism, so install Kata's teacher
 first. For Codex:
 
@@ -151,6 +160,10 @@ jj workspace add --name site ../myproj-site -r gh-pages
 ```toml
 lines = ["site"]
 ```
+
+The `-r` is what puts the workspace on the line. Without it jj forks from the
+workspace the command runs in, at its closest immutable ancestor since jj 0.48
+and at its `@-` before.
 
 Start work on it from `default`:
 

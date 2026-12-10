@@ -32,6 +32,16 @@ revision they name and declare the same name:
 jj --no-pager workspace add --name LINE PATH -r REVISION
 ```
 
+Give `-r` on every `jj workspace add`: it alone puts the workspace on the
+line. Without it jj forks from the workspace the command runs in: since jj
+0.48 from the closest immutable ancestor of that workspace's `@`
+(`heads(::@ & immutable())`, or `revsets.workspace-add` when the repository
+sets it), and before 0.48 from its `@-`. From `default` the 0.48 choice is
+usually trunk, or the empty root commit while nothing is immutable. jj 0.48
+also fails a bare `workspace add` run in a workspace that has no working-copy
+commit. `start` and `claim` pass the revision themselves and fork from
+`TARGET@-` on every supported jj.
+
 `/PLUGIN/scripts/kata start NAME --onto LINE`, run from `default`, then creates
 the workspace `LINE+NAME` at `LINE@-`. Its name is its target from then on:
 `refresh`, `integrate`, `archive`, and `drop` of `LINE+NAME` act against `LINE`

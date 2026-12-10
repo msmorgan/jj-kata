@@ -84,8 +84,9 @@ without one it cannot tell them from the parent's own. A shard below
 Report it to the user, and act only on the choice they make:
 
 - Restore the parent: add its workspace back at the revision the user names,
-  normally the parent's last closed change. Every command on its shards then
-  works again:
+  normally the parent's last closed change, and pass it with `-r`, which
+  [configuration](configuration.md#lines) explains. Every command on its
+  shards then works again:
 
   ```bash
   jj --no-pager workspace add --name PARENT PATH -r REVISION

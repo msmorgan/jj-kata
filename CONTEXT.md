@@ -18,10 +18,10 @@ with no `+` targets `default`.
 _Avoid_: Base branch, upstream, target (for the workspace a command acts on)
 
 **Declared line**: A persistent line other than `default`, such as a published
-site or a release line. The user creates its workspace with `jj workspace add`
-and lists the workspace's name under `lines` in `kata.toml`. Kata starts
-workspaces on it with `start --onto` and folds them into it, and never
-refreshes, integrates, archives, or drops the line itself.
+site or a release line. The user creates its workspace at a revision they name
+with `jj workspace add -r` and lists the workspace's name under `lines` in
+`kata.toml`. Kata starts workspaces on it with `start --onto` and folds them
+into it, and never refreshes, integrates, archives, or drops the line itself.
 _Avoid_: Line workspace, branch, target workspace
 
 **Shard**: A workspace whose target is a live feature workspace, its parent.
