@@ -466,7 +466,7 @@ class Lifecycle:
             raise KataError(
                 f"the {line.workspace} line's workspace has no directory at {root}; "
                 "restore it, or forget that workspace and add it again with "
-                "`jj workspace add`",
+                f"`jj workspace add --name {line.workspace} PATH -r REVISION`",
                 2,
             )
         return root
@@ -1018,6 +1018,10 @@ class Lifecycle:
                 revision = self.bookmark_revset(name)
             else:
                 revision = line.tip
+            # The revision is always given. Left to jj, the fork point is the
+            # current workspace's `@-` before jj 0.48 and, from 0.48 on,
+            # `revsets.workspace-add`: by default the closest immutable
+            # ancestor of `@`. Kata's is the target's tip on every version.
             self.jj.run(
                 "workspace", "add", str(ws_dir), "-r", revision, cwd=self.default_root
             )

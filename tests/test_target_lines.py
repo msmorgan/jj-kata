@@ -303,6 +303,22 @@ def test_start_onto_default_is_a_plain_start(tmp_path: Path) -> None:
     assert commit_ids(repo, "fix@-") == commit_ids(repo, "default@-")
 
 
+def test_start_forks_from_the_target_tip_whatever_jj_would_choose(
+    tmp_path: Path,
+) -> None:
+    """Since jj 0.48, ``jj workspace add`` without ``-r`` forks from
+    ``revsets.workspace-add``, by default the closest immutable ancestor of
+    ``@``, where older versions forked from ``@-``. Kata names the revision."""
+    repo, _ = line_repo(tmp_path)
+    jj(repo, "config", "set", "--repo", "revsets.workspace-add", "root()")
+
+    kata(repo, "start", "fix")
+    kata(repo, "start", "fix", "--onto", "site")
+
+    assert commit_ids(repo, "fix@-") == commit_ids(repo, "default@-")
+    assert commit_ids(repo, "site+fix@-") == commit_ids(repo, "site@-")
+
+
 def test_start_onto_a_line_runs_the_provision_hook(tmp_path: Path) -> None:
     repo = init_repo(
         tmp_path, 'lines = ["site"]\nprovision_hook = "scripts/provision-workspace"\n'
@@ -362,6 +378,7 @@ def test_start_refuses_a_line_workspace_without_a_directory(tmp_path: Path) -> N
 
     assert result.returncode == 2
     assert f"the site line's workspace has no directory at {site}" in result.stderr
+    assert "`jj workspace add --name site PATH -r REVISION`" in result.stderr
     assert workspaces(repo) == ["default", "site"]
     assert not (repo / ".workspaces/site+fix").exists()
 
